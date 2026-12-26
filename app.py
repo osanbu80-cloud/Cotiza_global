@@ -629,7 +629,7 @@ FREE_QUOTE_LIMIT = 10
 PRO_PRICE_COP = 14900
 
 def _nequi_key():
-    return (_os.environ.get("NEQUI_KEY") or "3337246608").strip()
+    return (_os.environ.get("NEQUI_KEY") or "3043711233").strip()
 
 def _ensure_pro_tables(conn):
     cur = conn.cursor()
@@ -640,6 +640,18 @@ def _ensure_pro_tables(conn):
             updated_at TEXT
         )
     """)
+
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS pro_activation_codes (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            receipt_hash TEXT NOT NULL,
+            code TEXT NOT NULL UNIQUE,
+            expires_at TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        )
+    """)
+
     cur.execute("""
         CREATE TABLE IF NOT EXISTS pro_receipts (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -726,7 +738,10 @@ def pro_panel():
                             base_dt = max(now, _dt.fromisoformat(cur_until.replace(" UTC", "")))
                         except Exception:
                             base_dt = now
-                    new_until = (base_dt + _td(days=30)).isoformat()
+                    code_issued = f"PRO-{_dt.utcnow().strftime('%y%m')}-{secrets.token_hex(3).upper()}"
+                    new_until_dt = base_dt + _td(days=30)
+                    new_until = new_until_dt.isoformat()
+                    conn.execute("INSERT INTO pro_activation_codes (user_id, receipt_hash, code, expires_at, created_at) VALUES (?, ?, ?, ?, ?)", (uid, rhash, code_issued, new_until, now.isoformat()))
                     conn.execute(
                         "INSERT INTO pro_receipts (user_id, receipt_hash, filename, amount_cop, status, created_at) VALUES (?, ?, ?, ?, ?, ?)",
                         (uid, rhash, safe_name, PRO_PRICE_COP, "active", now.isoformat()),
@@ -742,7 +757,7 @@ def pro_panel():
                         (uid, new_until, now.isoformat()),
                     )
                     conn.commit()
-                    msg = "¡Plan PRO activado por 30 días! Ya tienes cotizaciones ilimitadas."
+                    msg = f"¡Plan PRO activado por 30 días! Código liberado: {code_issued}"
 
     is_pro, pro_until_str = _get_user_pro_status(conn, uid)
     used_quotes = _count_user_orders(conn, uid)
