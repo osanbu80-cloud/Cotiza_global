@@ -394,9 +394,9 @@ def orders():
           <div style="font-size:13px;color:var(--muted);margin-top:6px">
             {{ o['notes'] or 'Servicio' }} | Anticipo: {{ fmt(o.get('advance_minor',0), o['currency']) }} | Saldo: {{ fmt(o.get('balance_minor',0), o['currency']) }}
           </div>
-          <button type="button" class="btn btn-yellow" onclick='sendPdfWa({{ o['slug']|tojson }}, {{ o['client_name']|tojson }}, {{ o['wa_url']|tojson }}, {{ o['wa_text']|tojson }})'>
-            Enviar PDF por WhatsApp
-          </button>
+          <a class="btn btn-yellow" href="/q/{{ o['slug'] }}/pdf?view=1" target="_blank" rel="noopener">
+            Abrir PDF para compartir
+          </a>
           <div class="actions">
             <a class="btn btn-soft-b" href="/q/{{ o['slug'] }}/pdf" download="{{ o['slug'] }}.pdf">PDF</a>
             <form method="post" style="display:inline"><input type="hidden" name="id" value="{{ o['id'] }}"><button class="btn btn-soft-g" name="action" value="paid">Marcar como pagada</button></form>
@@ -466,5 +466,6 @@ def quote_pdf(slug):
     items = fetch_all(cur, "SELECT * FROM quote_items WHERE quote_id=?", (quote["id"],))
     conn.close()
     pdf_bytes = build_quote_pdf(ws, quote, items)
+    inline = request.args.get("view") == "1"
     return send_file(io.BytesIO(pdf_bytes), mimetype="application/pdf",
-                     as_attachment=True, download_name=f"{slug}.pdf")
+                     as_attachment=not inline, download_name=f"{slug}.pdf")
