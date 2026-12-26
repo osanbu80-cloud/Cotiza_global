@@ -682,6 +682,7 @@ def _count_user_orders(conn, uid):
     cur = conn.cursor()
     for q in (
         "SELECT COUNT(*) FROM orders WHERE user_id = ?",
+        "SELECT COUNT(*) FROM orders WHERE workspace_id = ?",
         "SELECT COUNT(*) FROM quotes WHERE user_id = ?",
     ):
         try:
@@ -817,11 +818,11 @@ def pro_panel():
     </div>
   </div>
   <nav class="nav">
-    <a href="/orders">+ Cotizar</a>
-    <a href="/orders">Órdenes</a>
-    <a href="/settings">Mi Negocio</a>
-    <a href="/pro" class="active">Pro</a>
-  </nav>
+  <a href="/orders" class="{% if request.path == '/orders' %}active{% endif %}">+ Cotizar</a>
+  <a href="/orders" class="{% if request.path == '/orders' %}active{% endif %}">Órdenes</a>
+  <a href="/settings" class="{% if request.path == '/settings' %}active{% endif %}">Mi Negocio</a>
+  <a href="/pro" class="{% if request.path == '/pro' %}active{% endif %}">Pro</a>
+</nav>
 </body>
 </html>"""
     return render_template_string(
