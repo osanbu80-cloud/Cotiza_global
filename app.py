@@ -620,3 +620,203 @@ def _order_belongs_to_session(order_row, uid):
     except Exception:
         owner = getattr(order_row, "user_id", None)
     return owner == uid
+
+
+import hashlib as _hashlib
+from datetime import datetime as _dt, timedelta as _td
+
+FREE_QUOTE_LIMIT = 10
+PRO_PRICE_COP = 14900
+
+def _nequi_key():
+    return (_os.environ.get("NEQUI_KEY") or "3337246608").strip()
+
+def _ensure_pro_tables(conn):
+    cur = conn.cursor()
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS user_pro_plans (
+            user_id INTEGER PRIMARY KEY,
+            pro_until TEXT,
+            updated_at TEXT
+        )
+    """)
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS pro_receipts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            receipt_hash TEXT NOT NULL UNIQUE,
+            filename TEXT,
+            amount_cop INTEGER NOT NULL,
+            status TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        )
+    """)
+    conn.commit()
+
+def _get_user_pro_status(conn, uid):
+    _ensure_pro_tables(conn)
+    cur = conn.cursor()
+    row = cur.execute("SELECT pro_until FROM user_pro_plans WHERE user_id = ?", (uid,)).fetchone()
+    if not row or not row[0]:
+        return False, None
+    try:
+        until_dt = _dt.fromisoformat(row[0])
+    except Exception:
+        return False, row[0]
+    now = _dt.utcnow()
+    return (until_dt > now), until_dt.strftime("%Y-%m-%d %H:%M UTC")
+
+def _count_user_orders(conn, uid):
+    cur = conn.cursor()
+    for q in (
+        "SELECT COUNT(*) FROM orders WHERE user_id = ?",
+        "SELECT COUNT(*) FROM quotes WHERE user_id = ?",
+    ):
+        try:
+            r = cur.execute(q, (uid,)).fetchone()
+            if r is not None:
+                return int(r[0] or 0)
+        except Exception:
+            continue
+    return 0
+
+def _can_create_quote(conn, uid):
+    is_pro, _ = _get_user_pro_status(conn, uid)
+    if is_pro:
+        return True, None
+    used = _count_user_orders(conn, uid)
+    if used >= FREE_QUOTE_LIMIT:
+        return False, f"Alcanzaste el límite de {FREE_QUOTE_LIMIT} cotizaciones gratis. Activa PRO ($14.900 / 30 días) en el panel Pro."
+    return True, None
+
+
+@app.route("/pro", methods=["GET", "POST"])
+def pro_panel():
+    uid = session.get("user_id")
+    if not uid:
+        return redirect("/auth?next=/pro")
+    conn = get_conn()
+    _ensure_pro_tables(conn)
+    msg = None
+    err = None
+
+    if request.method == "POST":
+        f = request.files.get("receipt")
+        if not f or not f.filename:
+            err = "Sube la imagen o captura del comprobante Nequi."
+        else:
+            raw = f.read()
+            if not raw:
+                err = "El archivo del comprobante está vacío."
+            else:
+                rhash = _hashlib.sha256(raw).hexdigest()
+                exists = conn.execute("SELECT id FROM pro_receipts WHERE receipt_hash = ?", (rhash,)).fetchone()
+                if exists:
+                    err = "Ese comprobante ya fue usado anteriormente. Sube un pago nuevo."
+                else:
+                    up_dir = pathlib.Path("uploads/receipts")
+                    up_dir.mkdir(parents=True, exist_ok=True)
+                    safe_name = f"u{uid}_{rhash[:12]}_{pathlib.Path(f.filename).name}"
+                    (up_dir / safe_name).write_bytes(raw)
+                    now = _dt.utcnow()
+                    cur_active, cur_until = _get_user_pro_status(conn, uid)
+                    base_dt = now
+                    if cur_active and cur_until:
+                        try:
+                            base_dt = max(now, _dt.fromisoformat(cur_until.replace(" UTC", "")))
+                        except Exception:
+                            base_dt = now
+                    new_until = (base_dt + _td(days=30)).isoformat()
+                    conn.execute(
+                        "INSERT INTO pro_receipts (user_id, receipt_hash, filename, amount_cop, status, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+                        (uid, rhash, safe_name, PRO_PRICE_COP, "active", now.isoformat()),
+                    )
+                    conn.execute(
+                        """
+                        INSERT INTO user_pro_plans (user_id, pro_until, updated_at)
+                        VALUES (?, ?, ?)
+                        ON CONFLICT(user_id) DO UPDATE SET
+                            pro_until = excluded.pro_until,
+                            updated_at = excluded.updated_at
+                        """,
+                        (uid, new_until, now.isoformat()),
+                    )
+                    conn.commit()
+                    msg = "¡Plan PRO activado por 30 días! Ya tienes cotizaciones ilimitadas."
+
+    is_pro, pro_until_str = _get_user_pro_status(conn, uid)
+    used_quotes = _count_user_orders(conn, uid)
+    remaining_free = max(0, FREE_QUOTE_LIMIT - used_quotes)
+    nequi_key = _nequi_key()
+
+    html = """<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Cotiza Pro — Plan PRO</title>
+  <style>
+    body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#f3f5f8;color:#0f172a;padding:16px 16px 88px}
+    .wrap{max-width:520px;margin:0 auto}
+    .card{background:#fff;border-radius:18px;padding:20px;box-shadow:0 8px 24px rgba(15,23,42,.06);margin-bottom:14px}
+    .badge{display:inline-block;padding:5px 10px;border-radius:999px;font-weight:800;font-size:12px}
+    .on{background:#dcfce7;color:#166534}.off{background:#fef3c7;color:#92400e}
+    .keybox{background:#f8fafc;border:1px dashed #94a3b8;border-radius:12px;padding:12px;font-weight:800;font-size:18px;margin:10px 0}
+    input[type=file]{width:100%;margin:10px 0 14px}
+    button{width:100%;padding:14px;border:0;border-radius:12px;background:#2563eb;color:#fff;font-weight:800;font-size:16px;cursor:pointer}
+    .ok{background:#dcfce7;color:#166534;padding:12px;border-radius:12px;margin-bottom:12px;font-weight:700}
+    .err{background:#fee2e2;color:#991b1b;padding:12px;border-radius:12px;margin-bottom:12px;font-weight:700}
+    .nav{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid #e2e8f0;display:grid;grid-template-columns:repeat(4,1fr);text-align:center}
+    .nav a{padding:12px 6px;text-decoration:none;color:#334155;font-weight:700;font-size:13px}
+    .nav a.active{color:#2563eb;border-top:3px solid #2563eb}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+        <h2 style="margin:0">Nivel PRO</h2>
+        {% if is_pro %}<span class="badge on">ACTIVO</span>{% else %}<span class="badge off">GRATIS ({{ used_quotes }}/{{ limit }})</span>{% endif %}
+      </div>
+      <p style="color:#475569;margin:8px 0 0">
+        {% if is_pro %}
+          Cotizaciones ilimitadas vigentes hasta <strong>{{ pro_until }}</strong>.
+        {% else %}
+          Plan gratuito: hasta <strong>{{ limit }} cotizaciones</strong> (te quedan <strong>{{ remaining }}</strong>). Luego paga <strong>$14.900 COP</strong> por 30 días.
+        {% endif %}
+      </p>
+    </div>
+
+    {% if msg %}<div class="ok">{{ msg }}</div>{% endif %}
+    {% if err %}<div class="err">{{ err }}</div>{% endif %}
+
+    <div class="card">
+      <h3 style="margin:0 0 6px">Pagar por llave Nequi — $14.900 COP</h3>
+      <p style="color:#475569;margin:0">Consigna a la llave Nequi y sube tu comprobante para activar 30 días ilimitados:</p>
+      <div class="keybox">Llave Nequi: {{ nequi_key }}</div>
+      <form method="post" action="/pro" enctype="multipart/form-data">
+        <label for="receipt"><strong>Comprobante de pago (imagen)</strong></label>
+        <input id="receipt" name="receipt" type="file" accept="image/*" required>
+        <button type="submit">Activar PRO por 30 días</button>
+      </form>
+    </div>
+  </div>
+  <nav class="nav">
+    <a href="/orders">+ Cotizar</a>
+    <a href="/orders">Órdenes</a>
+    <a href="/settings">Mi Negocio</a>
+    <a href="/pro" class="active">Pro</a>
+  </nav>
+</body>
+</html>"""
+    return render_template_string(
+        html,
+        is_pro=is_pro,
+        pro_until=pro_until_str or "",
+        used_quotes=used_quotes,
+        limit=FREE_QUOTE_LIMIT,
+        remaining=remaining_free,
+        nequi_key=nequi_key,
+        msg=msg,
+        err=err,
+    )
