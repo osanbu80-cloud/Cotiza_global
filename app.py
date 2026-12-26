@@ -175,12 +175,12 @@ def health():
 def auth():
     if request.method == "POST":
         mode = request.form.get("mode", "login")
-        email = request.form.get("email", "").strip().lower()
+        email = (request.form.get("email") or request.form.get("identifier") or "").strip().lower()
         pw = request.form.get("password", "")
         conn = get_conn()
         cur = conn.cursor()
         if mode == "register":
-            name = request.form.get("name", "Mi Negocio").strip()
+            name = (request.form.get("name") or request.form.get("biz_name") or "Mi Negocio").strip()
             currency = request.form.get("currency", "COP").strip().upper()[:3]
             if fetch_one(cur, "SELECT id FROM workspaces WHERE email=?", (email,)):
                 flash("Ese correo ya está registrado.")
@@ -323,6 +323,12 @@ def auth():
       document.getElementById('submitBtn').textContent = isReg ? 'Crear mi cuenta' : 'Entrar a mi cuenta';
       document.getElementById('password').setAttribute('autocomplete', isReg ? 'new-password' : 'current-password');
     }
+    setMode("{{ mode or 'login' }}");
+  </script>
+</body>
+</html>"""
+    return render_template_string(exact_auth_html, error=locals().get("error") or locals().get("err"), mode=locals().get("mode") or request.form.get("mode") or "login")
+
     setMode("{{ mode or 'login' }}");
   </script>
 </body>
