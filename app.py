@@ -529,3 +529,24 @@ def quote_pdf(slug):
 
 app.config.setdefault("SESSION_COOKIE_HTTPONLY", True)
 app.config.setdefault("SESSION_COOKIE_SAMESITE", "Lax")
+
+def _ensure_user_id_columns(conn):
+    cur = conn.cursor()
+    for tbl in ("orders", "business_settings", "clients"):
+        try:
+            cols = [r[1] for r in cur.execute(f"PRAGMA table_info({tbl})").fetchall()]
+        except Exception:
+            continue
+        if cols and "user_id" not in cols:
+            cur.execute(f"ALTER TABLE {tbl} ADD COLUMN user_id INTEGER")
+            cur.execute(f"CREATE INDEX IF NOT EXISTS idx_{tbl}_user_id ON {tbl}(user_id)")
+    conn.commit()
+
+def _order_belongs_to_session(order_row, uid):
+    if uid is None:
+        return False
+    try:
+        owner = order_row["user_id"] if "user_id" in order_row.keys() else None
+    except Exception:
+        owner = getattr(order_row, "user_id", None)
+    return owner == uid
