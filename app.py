@@ -165,6 +165,36 @@ def auth():
         </select>
         <button class="btn btn-yellow" type="submit">Registrar mi negocio</button>
       </form>
+
+    <script>
+      async function sendPdfWa(slug, client, waUrl, waText){
+        const pdfUrl = `/q/${slug}/pdf`;
+        try{
+          const res = await fetch(pdfUrl, {credentials: 'same-origin'});
+          if(!res.ok) throw new Error('pdf');
+          const blob = await res.blob();
+          const file = new File([blob], `${slug}.pdf`, {type: 'application/pdf'});
+          if(navigator.canShare && navigator.canShare({files: [file]})){
+            await navigator.share({title: `${slug} - ${client}`, text: waText, files: [file]});
+            return;
+          }
+        }catch(e){
+          if(e && e.name === 'AbortError') return;
+        }
+        const dl = await fetch(pdfUrl, {credentials: 'same-origin'});
+        if(dl.ok){
+          const blob = await dl.blob();
+          const a = document.createElement('a');
+          a.href = URL.createObjectURL(blob);
+          a.download = `${slug}.pdf`;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(()=>URL.revokeObjectURL(a.href), 4000);
+        }
+        window.open(waUrl, '_blank', 'noopener');
+      }
+    </script>
     </div>"""
     return render_page(body)
 
@@ -343,7 +373,9 @@ def orders():
         if len(phone) == 10 and ws["default_currency"] == "COP":
             phone = "57" + phone
         pdf_url = f"{base_url}/q/{o['slug']}/pdf"
-        msg = urllib.parse.quote(f"Hola {o['client_name']}, aquí tienes tu cotización {o['slug']} ({fmt_cop_or_cur(o['total_minor'], o['currency'])}): {pdf_url}")
+        raw_msg = f"Hola {o['client_name']}, aquí tienes tu cotización {o['slug']} ({fmt_cop_or_cur(o['total_minor'], o['currency'])}): {pdf_url}"
+        msg = urllib.parse.quote(raw_msg)
+        o["wa_text"] = raw_msg
         o["wa_url"] = f"https://wa.me/{phone}?text={msg}" if phone else f"https://wa.me/?text={msg}"
         enriched.append(o)
 
@@ -362,9 +394,9 @@ def orders():
           <div style="font-size:13px;color:var(--muted);margin-top:6px">
             {{ o['notes'] or 'Servicio' }} | Anticipo: {{ fmt(o.get('advance_minor',0), o['currency']) }} | Saldo: {{ fmt(o.get('balance_minor',0), o['currency']) }}
           </div>
-          <a class="btn btn-yellow" href="{{ o['wa_url'] }}" target="_blank" onclick="fetch('/q/{{ o['slug'] }}/pdf').then(r=>r.blob()).then(b=>{const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='{{ o['slug'] }}.pdf';a.click();})">
-            Descargar PDF y enviar por WhatsApp
-          </a>
+          <button type="button" class="btn btn-yellow" onclick='sendPdfWa({{ o['slug']|tojson }}, {{ o['client_name']|tojson }}, {{ o['wa_url']|tojson }}, {{ o['wa_text']|tojson }})'>
+            Enviar PDF por WhatsApp
+          </button>
           <div class="actions">
             <a class="btn btn-soft-b" href="/q/{{ o['slug'] }}/pdf" download="{{ o['slug'] }}.pdf">PDF</a>
             <form method="post" style="display:inline"><input type="hidden" name="id" value="{{ o['id'] }}"><button class="btn btn-soft-g" name="action" value="paid">Marcar como pagada</button></form>
