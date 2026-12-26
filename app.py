@@ -175,12 +175,12 @@ def health():
 def auth():
     if request.method == "POST":
         mode = request.form.get("mode", "login")
-        email = (request.form.get("email") or request.form.get("identifier") or "").strip().lower()
+        email = request.form.get("email", "").strip().lower()
         pw = request.form.get("password", "")
         conn = get_conn()
         cur = conn.cursor()
         if mode == "register":
-            name = (request.form.get("name") or request.form.get("biz_name") or "Mi Negocio").strip()
+            name = request.form.get("name", "Mi Negocio").strip()
             currency = request.form.get("currency", "COP").strip().upper()[:3]
             if fetch_one(cur, "SELECT id FROM workspaces WHERE email=?", (email,)):
                 flash("Ese correo ya está registrado.")
@@ -256,84 +256,7 @@ def auth():
       }
     </script>
     </div>"""
-    exact_auth_html = """<!doctype html>
-<html lang="es">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Cotiza Pro Global — Acceso</title>
-  <style>
-    *{box-sizing:border-box;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
-    body{margin:0;min-height:100vh;background:#eef1f6;display:flex;align-items:center;justify-content:center;padding:18px;color:#0f172a}
-    .card{width:100%;max-width:420px;background:#fff;border-radius:24px;padding:32px 24px 28px;box-shadow:0 16px 36px rgba(15,23,42,.08)}
-    .brand{display:flex;align-items:center;justify-content:center;gap:12px;margin-bottom:10px}
-    .brand h1{margin:0;font-size:36px;font-weight:800;color:#1d4ed8;letter-spacing:-.7px;line-height:1.05}
-    .badge{display:inline-flex;align-items:center;gap:5px;background:linear-gradient(180deg,#334155,#0f172a);color:#facc15;font-weight:800;font-size:13px;padding:7px 13px;border-radius:999px;border:2px solid #eab308;letter-spacing:.4px}
-    .sub{text-align:center;color:#475569;font-size:16px;line-height:1.35;margin:0 0 24px}
-    .tabs{display:grid;grid-template-columns:1fr 1fr;background:#eef2f7;padding:5px;border-radius:16px;margin-bottom:22px}
-    .tab{border:0;background:transparent;padding:13px 10px;border-radius:12px;font-weight:700;font-size:16px;color:#334155;cursor:pointer}
-    .tab.active{background:#fff;color:#1d4ed8;box-shadow:0 3px 10px rgba(15,23,42,.08)}
-    label{display:block;font-weight:700;font-size:15px;margin:0 0 8px;color:#0f172a}
-    input,select{width:100%;padding:15px 16px;border:1.5px solid #cbd5e1;border-radius:16px;font-size:16px;margin-bottom:18px;background:#fff;color:#0f172a;outline:none}
-    input::placeholder{color:#94a3b8}
-    input:focus,select:focus{border-color:#2563eb;box-shadow:0 0 0 3px rgba(37,99,235,.15)}
-    .btn{width:100%;padding:16px;border:0;border-radius:16px;background:#2563eb;color:#fff;font-weight:800;font-size:18px;cursor:pointer;box-shadow:0 8px 20px rgba(37,99,235,.22)}
-    .btn:active{transform:scale(.99)}
-    .msg{background:#fee2e2;color:#991b1b;padding:11px 14px;border-radius:12px;font-size:14px;margin-bottom:16px;font-weight:600}
-    .reg-only{display:none}
-  </style>
-</head>
-<body>
-  <div class="card">
-    <div class="brand"><h1>Cotiza Pro</h1><span class="badge">GLOBAL</span></div>
-    <p class="sub">Cotizaciones PDF, control de saldos y cobros por WhatsApp</p>
-    <div class="tabs">
-      <button type="button" class="tab active" id="tabLogin" onclick="setMode('login')">Iniciar Sesión</button>
-      <button type="button" class="tab" id="tabReg" onclick="setMode('register')">Crear Cuenta</button>
-    </div>
-    {% if error %}<div class="msg">{{ error }}</div>{% endif %}
-    <form method="post" action="/auth">
-      <input type="hidden" name="mode" id="modeInput" value="{{ mode or 'login' }}">
-      <div class="reg-only" id="regFields">
-        <label for="name">Nombre comercial o tuyo</label>
-        <input id="name" name="name" type="text" placeholder="Ej: Reparaciones Pro">
-      </div>
-      <label for="email">Correo o celular de acceso</label>
-      <input id="email" name="email" type="text" required autocomplete="username" placeholder="Ej: 3151234567 o correo@ejemplo.com">
-      <label for="password">Contraseña</label>
-      <input id="password" name="password" type="password" required minlength="4" autocomplete="current-password" placeholder="Mínimo 4 caracteres">
-      <div class="reg-only" id="currFields">
-        <label for="currency">Moneda</label>
-        <select id="currency" name="currency">
-          <option value="COP">COP ($)</option>
-          <option value="USD">USD ($)</option>
-        </select>
-      </div>
-      <button type="submit" class="btn" id="submitBtn">Entrar a mi cuenta</button>
-    </form>
-  </div>
-  <script>
-    function setMode(m){
-      document.getElementById('modeInput').value = m;
-      const isReg = m === 'register';
-      document.getElementById('tabLogin').classList.toggle('active', !isReg);
-      document.getElementById('tabReg').classList.toggle('active', isReg);
-      document.getElementById('regFields').style.display = isReg ? 'block' : 'none';
-      document.getElementById('currFields').style.display = isReg ? 'block' : 'none';
-      document.getElementById('submitBtn').textContent = isReg ? 'Crear mi cuenta' : 'Entrar a mi cuenta';
-      document.getElementById('password').setAttribute('autocomplete', isReg ? 'new-password' : 'current-password');
-    }
-    setMode("{{ mode or 'login' }}");
-  </script>
-</body>
-</html>"""
-    return render_template_string(exact_auth_html, error=locals().get("error") or locals().get("err"), mode=locals().get("mode") or request.form.get("mode") or "login")
-
-    setMode("{{ mode or 'login' }}");
-  </script>
-</body>
-</html>"""
-    return render_template_string(exact_auth_html, error=locals().get("error") or locals().get("err"), mode=locals().get("mode") or request.form.get("mode") or "login")
+    return render_page(body)
 
 @app.route("/logout")
 def logout():
