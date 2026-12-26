@@ -394,8 +394,8 @@ def orders():
           <div style="font-size:13px;color:var(--muted);margin-top:6px">
             {{ o['notes'] or 'Servicio' }} | Anticipo: {{ fmt(o.get('advance_minor',0), o['currency']) }} | Saldo: {{ fmt(o.get('balance_minor',0), o['currency']) }}
           </div>
-          <a class="btn btn-yellow" href="/q/{{ o['slug'] }}/pdf?view=1" target="_blank" rel="noopener">
-            Abrir PDF para compartir
+          <a class="btn btn-yellow" href="{{ o['wa_url'] }}" target="_blank" rel="noopener" onclick="fetch('/q/{{ o['slug'] }}/pdf').then(r=>r.blob()).then(b=>{const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='{{ o['slug'] }}.pdf';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),4000);});">
+            Descargar PDF y enviar por WhatsApp
           </a>
           <div class="actions">
             <a class="btn btn-soft-b" href="/q/{{ o['slug'] }}/pdf" download="{{ o['slug'] }}.pdf">PDF</a>
