@@ -1,3 +1,63 @@
+
+AUTH_FLASH_HTML = """<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Cotiza Pro Global — Acceso</title>
+  <style>
+    *{box-sizing:border-box;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+    body{margin:0;min-height:100vh;background:#f3f5f8;display:flex;align-items:center;justify-content:center;padding:18px;color:#0f172a}
+    .card{width:100%;max-width:420px;background:#fff;border-radius:20px;padding:28px 24px;box-shadow:0 12px 32px rgba(15,23,42,.08)}
+    .brand{display:flex;align-items:center;justify-content:center;gap:10px;margin-bottom:8px}
+    .brand h1{margin:0;font-size:30px;font-weight:800;color:#1d4ed8;letter-spacing:-.5px}
+    .badge{background:linear-gradient(135deg,#334155,#0f172a);color:#facc15;font-weight:800;font-size:12px;padding:5px 10px;border-radius:999px}
+    .sub{text-align:center;color:#475569;font-size:14px;line-height:1.4;margin:0 0 22px}
+    .tabs{display:grid;grid-template-columns:1fr 1fr;background:#eef2f6;padding:4px;border-radius:12px;margin-bottom:20px}
+    .tab{border:0;background:transparent;padding:11px 10px;border-radius:9px;font-weight:700;font-size:15px;color:#334155;cursor:pointer}
+    .tab.active{background:#fff;color:#1d4ed8;box-shadow:0 2px 6px rgba(15,23,42,.06)}
+    label{display:block;font-weight:700;font-size:14px;margin:0 0 7px;color:#0f172a}
+    input{width:100%;padding:13px 14px;border:1px solid #cbd5e1;border-radius:12px;font-size:15px;margin-bottom:16px;outline:none}
+    input:focus{border-color:#2563eb;box-shadow:0 0 0 3px rgba(37,99,235,.14)}
+    .btn{width:100%;padding:14px;border:0;border-radius:12px;background:#2563eb;color:#fff;font-weight:800;font-size:16px;cursor:pointer}
+    .btn:active{transform:scale(.99)}
+    .msg{background:#fee2e2;color:#991b1b;padding:10px 12px;border-radius:10px;font-size:13px;margin-bottom:14px;font-weight:600}
+    .hint{margin-top:14px;text-align:center;font-size:12px;color:#64748b}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="brand"><h1>Cotiza Pro</h1><span class="badge">GLOBAL</span></div>
+    <p class="sub">Cotizaciones PDF, control de saldos y cobros por WhatsApp</p>
+    <div class="tabs">
+      <button type="button" class="tab active" id="tabLogin" onclick="setMode('login')">Iniciar Sesión</button>
+      <button type="button" class="tab" id="tabReg" onclick="setMode('register')">Crear Cuenta</button>
+    </div>
+    {% if error %}<div class="msg">{{ error }}</div>{% endif %}
+    <form method="post" action="/auth">
+      <input type="hidden" name="mode" id="modeInput" value="{{ mode or 'login' }}">
+      <label for="identifier">Correo o celular de acceso</label>
+      <input id="identifier" name="identifier" type="text" required autocomplete="username" placeholder="Ej: 3151234567 o correo@ejemplo.com">
+      <label for="password">Contraseña</label>
+      <input id="password" name="password" type="password" required minlength="4" autocomplete="current-password" placeholder="Mínimo 4 caracteres">
+      <button type="submit" class="btn" id="submitBtn">Entrar a mi cuenta</button>
+    </form>
+    <div class="hint">Cada cuenta mantiene sus órdenes, clientes y ajustes aislados.</div>
+  </div>
+  <script>
+    function setMode(m){
+      document.getElementById('modeInput').value = m;
+      const isReg = m === 'register';
+      document.getElementById('tabLogin').classList.toggle('active', !isReg);
+      document.getElementById('tabReg').classList.toggle('active', isReg);
+      document.getElementById('submitBtn').textContent = isReg ? 'Crear mi cuenta' : 'Entrar a mi cuenta';
+      document.getElementById('password').setAttribute('autocomplete', isReg ? 'new-password' : 'current-password');
+    }
+    setMode("{{ mode or 'login' }}");
+  </script>
+</body>
+</html>"""
+
 import hashlib, io, os, secrets, urllib.parse
 from datetime import datetime
 from functools import wraps
@@ -466,3 +526,6 @@ def quote_pdf(slug):
     inline = request.args.get("view") == "1"
     return send_file(io.BytesIO(pdf_bytes), mimetype="application/pdf",
                      as_attachment=not inline, download_name=f"{slug}.pdf")
+
+app.config.setdefault("SESSION_COOKIE_HTTPONLY", True)
+app.config.setdefault("SESSION_COOKIE_SAMESITE", "Lax")
