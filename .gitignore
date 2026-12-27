@@ -1,7 +1,10 @@
-__pycache__/
-*.pyc
-.env
 *.db
-uploads/
+*.db-journal
+*.pyc
 .DS_Store
+.env
+__pycache__/
 cotiza.log
+cotiza_global.db-journal
+pro_receipts/
+uploads/
