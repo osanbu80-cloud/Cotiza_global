@@ -68,12 +68,6 @@ from pdf_gen import build_quote_pdf, fmt_money
 import os, random, sqlite3, string, traceback
 
 app = Flask(__name__)
-
-app.config.setdefault("SECRET_KEY", os.environ.get("SECRET_KEY", "cotiza-global-stable-key-2026"))
-app.config["SESSION_COOKIE_HTTPONLY"] = True
-app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
-app.config["SESSION_COOKIE_SECURE"] = os.environ.get("FLASK_ENV") == "production" or bool(os.environ.get("RENDER"))
-
 app.secret_key = os.environ.get("SECRET_KEY", "dev-secret-change-me")
 APP_NAME = os.environ.get("APP_NAME", "Cotiza Global")
 
@@ -198,14 +192,12 @@ def auth():
                             (name, email, generate_password_hash(pw), currency))
                 conn.commit()
                 ws = fetch_one(cur, "SELECT * FROM workspaces WHERE email=?", (email,))
-                if not ws: return redirect("/auth")
                 session["ws_id"] = ws["id"]
                 conn.close()
                 flash("Bienvenido.")
                 return redirect(url_for("dashboard"))
         else:
             ws = fetch_one(cur, "SELECT * FROM workspaces WHERE email=?", (email,))
-            if not ws: return redirect("/auth")
             if ws and check_password_hash(ws["password_hash"], pw):
                 session["ws_id"] = ws["id"]
                 conn.close()
@@ -347,147 +339,146 @@ def logout():
 @app.route("/", methods=["GET", "POST"])
 @login_required
 def dashboard():
+    conn = get_conn()
+    cur = conn.cursor()
+    ws = fetch_one(cur, "SELECT * FROM workspaces WHERE id=?", (session["ws_id"],))
 
-        conn = get_conn()
-        cur = conn.cursor()
-        ws = fetch_one(cur, "SELECT * FROM workspaces WHERE id=?", (session.get("ws_id"),))
+    if request.method == "POST":
+        client_name = request.form.get("client_name", "").strip()
+        client_phone = request.form.get("client_phone", "").strip()
+        job_title = request.form.get("job_title", "").strip()
+        descs = request.form.getlist("item_desc")
+        qtys = request.form.getlist("item_qty")
+        prices = request.form.getlist("item_price")
+        advance_val = float(request.form.get("advance_amount", "0") or 0)
 
-        if request.method == "POST":
-            client_name = request.form.get("client_name", "").strip()
-            client_phone = request.form.get("client_phone", "").strip()
-            job_title = request.form.get("job_title", "").strip()
-            descs = request.form.getlist("item_desc")
-            qtys = request.form.getlist("item_qty")
-            prices = request.form.getlist("item_price")
-            advance_val = float(request.form.get("advance_amount", "0") or 0)
+        items_parsed = []
+        subtotal_minor = 0
+        for d, qv, pv in zip(descs, qtys, prices):
+            desc = (d or "").strip() or (job_title or "Servicio")
+            qty = max(1, int(float(qv or 1)))
+            unit_minor = int(round(float(pv or 0) * 100))
+            if unit_minor > 0 or len(descs) == 1:
+                items_parsed.append((desc, qty, unit_minor))
+                subtotal_minor += qty * unit_minor
 
-            items_parsed = []
-            subtotal_minor = 0
-            for d, qv, pv in zip(descs, qtys, prices):
-                desc = (d or "").strip() or (job_title or "Servicio")
-                qty = max(1, int(float(qv or 1)))
-                unit_minor = int(round(float(pv or 0) * 100))
-                if unit_minor > 0 or len(descs) == 1:
-                    items_parsed.append((desc, qty, unit_minor))
-                    subtotal_minor += qty * unit_minor
+        tax_minor = int(round(subtotal_minor * ((ws.get("tax_rate_bps") or 0) / 10000.0)))
+        total_minor = subtotal_minor + tax_minor
+        advance_minor = max(0, min(total_minor, int(round(advance_val * 100))))
+        balance_minor = total_minor - advance_minor
+        adv_pct = int(round((advance_minor / total_minor) * 100)) if total_minor else 0
 
-            tax_minor = int(round(subtotal_minor * ((ws.get("tax_rate_bps") or 0) / 10000.0)))
-            total_minor = subtotal_minor + tax_minor
-            advance_minor = max(0, min(total_minor, int(round(advance_val * 100))))
-            balance_minor = total_minor - advance_minor
-            adv_pct = int(round((advance_minor / total_minor) * 100)) if total_minor else 0
-
-            slug = "ORD-" + datetime.now().strftime("%Y%m%d%H%M%S") + secrets.token_hex(1).upper()
-            cur.execute(q("""
-                INSERT INTO quotes (workspace_id,slug,client_name,client_phone,currency,status,subtotal_minor,tax_minor,total_minor,advance_pct,advance_minor,balance_minor,notes)
-                VALUES (?,?,?,?,?,'pending',?,?,?,?,?,?,?)
-            """), (ws["id"], slug, client_name, client_phone, ws["default_currency"],
-                    subtotal_minor, tax_minor, total_minor, adv_pct, advance_minor, balance_minor, job_title))
-            conn.commit()
-            q_row = fetch_one(cur, "SELECT id FROM quotes WHERE slug=?", (slug,))
-            for desc, qty, unit_minor in items_parsed:
-                cur.execute(q("INSERT INTO quote_items (quote_id,description,qty,unit_price_minor) VALUES (?,?,?,?)"),
-                            (q_row["id"], desc, qty, unit_minor))
-            conn.commit()
-            flash(f"Orden {slug} guardada.")
-            conn.close()
-            return redirect(url_for("orders"))
-
-        kpis = get_kpis(cur, _cg_val(ws, "id", 0), _cg_val(ws, "default_currency", 2, "USD"))
+        slug = "ORD-" + datetime.now().strftime("%Y%m%d%H%M%S") + secrets.token_hex(1).upper()
+        cur.execute(q("""
+            INSERT INTO quotes (workspace_id,slug,client_name,client_phone,currency,status,subtotal_minor,tax_minor,total_minor,advance_pct,advance_minor,balance_minor,notes)
+            VALUES (?,?,?,?,?,'pending',?,?,?,?,?,?,?)
+        """), (ws["id"], slug, client_name, client_phone, ws["default_currency"],
+                subtotal_minor, tax_minor, total_minor, adv_pct, advance_minor, balance_minor, job_title))
+        conn.commit()
+        q_row = fetch_one(cur, "SELECT id FROM quotes WHERE slug=?", (slug,))
+        for desc, qty, unit_minor in items_parsed:
+            cur.execute(q("INSERT INTO quote_items (quote_id,description,qty,unit_price_minor) VALUES (?,?,?,?)"),
+                        (q_row["id"], desc, qty, unit_minor))
+        conn.commit()
+        flash(f"Orden {slug} guardada.")
         conn.close()
+        return redirect(url_for("orders"))
 
-        body = """
-        <div class="card">
-          <h2>Nueva Cotización / Orden</h2>
-          <form method="post" id="quoteForm">
-            <input name="client_name" required placeholder="Nombre del cliente (Ej: Carlos Pérez)">
-            <input name="client_phone" placeholder="WhatsApp del cliente (Ej: 3151234567)">
-            <input name="job_title" placeholder="Trabajo a realizar (Ej: Mantenimiento Aire Acondicionado)">
+    kpis = get_kpis(cur, ws["id"], ws["default_currency"])
+    conn.close()
 
-            <div class="row-flex">
-              <span style="font-size:12px;font-weight:800;color:#64748b;letter-spacing:.4px">MANO DE OBRA Y REPUESTOS</span>
-              <button type="button" class="btn btn-soft-b" onclick="addItem()">+ Agregar ítem</button>
-            </div>
+    body = """
+    <div class="card">
+      <h2>Nueva Cotización / Orden</h2>
+      <form method="post" id="quoteForm">
+        <input name="client_name" required placeholder="Nombre del cliente (Ej: Carlos Pérez)">
+        <input name="client_phone" placeholder="WhatsApp del cliente (Ej: 3151234567)">
+        <input name="job_title" placeholder="Trabajo a realizar (Ej: Mantenimiento Aire Acondicionado)">
 
-            <div id="itemsBox">
-              <div class="item-row">
-                <input name="item_desc" value="Mano de obra" placeholder="Descripción" required>
-                <input name="item_qty" type="number" min="1" value="1" oninput="calc()">
-                <input name="item_price" type="number" step="0.01" value="80000" oninput="calc()">
-                <button type="button" class="item-del" onclick="delItem(this)">×</button>
-              </div>
-            </div>
-
-            <div class="summary">
-              <div class="sum-line"><span>Total Cotización:</span><strong id="sumTotal" style="font-size:20px">$80.000</strong></div>
-              <div class="sum-line">
-                <span>Anticipo / Abono ($):</span>
-                <input name="advance_amount" id="advInput" type="number" step="0.01" min="0" value="0" oninput="calc()">
-              </div>
-              <div class="actions">
-                <button type="button" class="btn btn-soft-n" onclick="setAdvPct(0)">0%</button>
-                <button type="button" class="btn btn-soft-n" onclick="setAdvPct(30)">30%</button>
-                <button type="button" class="btn btn-soft-n" onclick="setAdvPct(50)">50%</button>
-                <button type="button" class="btn btn-soft-n" onclick="setAdvPct(100)">100%</button>
-              </div>
-              <div class="sum-line" style="margin-top:6px"><span>Saldo pendiente:</span><strong id="sumBal" style="color:#d97706;font-size:18px">$80.000</strong></div>
-            </div>
-
-            <button class="btn btn-primary" type="submit">Guardar y Generar PDF</button>
-          </form>
+        <div class="row-flex">
+          <span style="font-size:12px;font-weight:800;color:#64748b;letter-spacing:.4px">MANO DE OBRA Y REPUESTOS</span>
+          <button type="button" class="btn btn-soft-b" onclick="addItem()">+ Agregar ítem</button>
         </div>
 
-        <script>
-          const CUR = "{{ ws['default_currency'] }}";
-          function fmt(n){
-            if(CUR === "COP") return "$" + Math.round(n).toLocaleString("es-CO");
-            return CUR + " " + n.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
-          }
-          function getTotal(){
-            let tot = 0;
-            document.querySelectorAll("#itemsBox .item-row").forEach(row=>{
-              const q = parseFloat(row.querySelector('[name="item_qty"]').value) || 0;
-              const p = parseFloat(row.querySelector('[name="item_price"]').value) || 0;
-              tot += q * p;
-            });
-            return tot;
-          }
-          function calc(){
-            const tot = getTotal();
-            const adv = Math.min(tot, Math.max(0, parseFloat(document.getElementById("advInput").value) || 0));
-            const bal = tot - adv;
-            document.getElementById("sumTotal").textContent = fmt(tot);
-            document.getElementById("sumBal").textContent = fmt(bal);
-          }
-          function setAdvPct(pct){
-            const tot = getTotal();
-            document.getElementById("advInput").value = Math.round(tot * pct / 100);
-            calc();
-          }
-          function addItem(){
-            const div = document.createElement("div");
-            div.className = "item-row";
-            div.innerHTML = `<input name="item_desc" placeholder="Repuesto o servicio" required>
-              <input name="item_qty" type="number" min="1" value="1" oninput="calc()">
-              <input name="item_price" type="number" step="0.01" value="0" oninput="calc()">
-              <button type="button" class="item-del" onclick="delItem(this)">×</button>`;
-            document.getElementById("itemsBox").appendChild(div);
-            calc();
-          }
-          function delItem(btn){
-            const rows = document.querySelectorAll("#itemsBox .item-row");
-            if(rows.length > 1){ btn.parentElement.remove(); calc(); }
-          }
-          calc();
-        </script>"""
-        return render_page(body, active_tab="quote", kpis=kpis, ws=ws)
+        <div id="itemsBox">
+          <div class="item-row">
+            <input name="item_desc" value="Mano de obra" placeholder="Descripción" required>
+            <input name="item_qty" type="number" min="1" value="1" oninput="calc()">
+            <input name="item_price" type="number" step="0.01" value="80000" oninput="calc()">
+            <button type="button" class="item-del" onclick="delItem(this)">×</button>
+          </div>
+        </div>
+
+        <div class="summary">
+          <div class="sum-line"><span>Total Cotización:</span><strong id="sumTotal" style="font-size:20px">$80.000</strong></div>
+          <div class="sum-line">
+            <span>Anticipo / Abono ($):</span>
+            <input name="advance_amount" id="advInput" type="number" step="0.01" min="0" value="0" oninput="calc()">
+          </div>
+          <div class="actions">
+            <button type="button" class="btn btn-soft-n" onclick="setAdvPct(0)">0%</button>
+            <button type="button" class="btn btn-soft-n" onclick="setAdvPct(30)">30%</button>
+            <button type="button" class="btn btn-soft-n" onclick="setAdvPct(50)">50%</button>
+            <button type="button" class="btn btn-soft-n" onclick="setAdvPct(100)">100%</button>
+          </div>
+          <div class="sum-line" style="margin-top:6px"><span>Saldo pendiente:</span><strong id="sumBal" style="color:#d97706;font-size:18px">$80.000</strong></div>
+        </div>
+
+        <button class="btn btn-primary" type="submit">Guardar y Generar PDF</button>
+      </form>
+    </div>
+
+    <script>
+      const CUR = "{{ ws['default_currency'] }}";
+      function fmt(n){
+        if(CUR === "COP") return "$" + Math.round(n).toLocaleString("es-CO");
+        return CUR + " " + n.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
+      }
+      function getTotal(){
+        let tot = 0;
+        document.querySelectorAll("#itemsBox .item-row").forEach(row=>{
+          const q = parseFloat(row.querySelector('[name="item_qty"]').value) || 0;
+          const p = parseFloat(row.querySelector('[name="item_price"]').value) || 0;
+          tot += q * p;
+        });
+        return tot;
+      }
+      function calc(){
+        const tot = getTotal();
+        const adv = Math.min(tot, Math.max(0, parseFloat(document.getElementById("advInput").value) || 0));
+        const bal = tot - adv;
+        document.getElementById("sumTotal").textContent = fmt(tot);
+        document.getElementById("sumBal").textContent = fmt(bal);
+      }
+      function setAdvPct(pct){
+        const tot = getTotal();
+        document.getElementById("advInput").value = Math.round(tot * pct / 100);
+        calc();
+      }
+      function addItem(){
+        const div = document.createElement("div");
+        div.className = "item-row";
+        div.innerHTML = `<input name="item_desc" placeholder="Repuesto o servicio" required>
+          <input name="item_qty" type="number" min="1" value="1" oninput="calc()">
+          <input name="item_price" type="number" step="0.01" value="0" oninput="calc()">
+          <button type="button" class="item-del" onclick="delItem(this)">×</button>`;
+        document.getElementById("itemsBox").appendChild(div);
+        calc();
+      }
+      function delItem(btn){
+        const rows = document.querySelectorAll("#itemsBox .item-row");
+        if(rows.length > 1){ btn.parentElement.remove(); calc(); }
+      }
+      calc();
+    </script>"""
+    return render_page(body, active_tab="quote", kpis=kpis, ws=ws)
 
 @app.route("/orders", methods=["GET", "POST"])
 @login_required
 def orders():
     conn = get_conn()
     cur = conn.cursor()
-    ws = fetch_one(cur, "SELECT * FROM workspaces WHERE id=?", (session.get("ws_id"),))
+    ws = fetch_one(cur, "SELECT * FROM workspaces WHERE id=?", (session["ws_id"],))
 
     if request.method == "POST":
         oid = int(request.form.get("id", "0"))
@@ -505,7 +496,7 @@ def orders():
         conn.commit()
 
     items = fetch_all(cur, "SELECT * FROM quotes WHERE workspace_id=? ORDER BY id DESC LIMIT 100", (ws["id"],))
-    kpis = get_kpis(cur, _cg_val(ws, "id", 0), _cg_val(ws, "default_currency", 2, "USD"))
+    kpis = get_kpis(cur, ws["id"], ws["default_currency"])
     conn.close()
 
     base_url = request.host_url.rstrip("/")
@@ -550,45 +541,44 @@ def orders():
 @app.route("/profile", methods=["GET", "POST"])
 @login_required
 def profile():
-
-        conn = get_conn()
-        cur = conn.cursor()
-        if request.method == "POST":
-            cur.execute(q("""
-                UPDATE workspaces SET name=?, phone=?, city=?, payment_accounts=?, warranty_note=?, default_currency=? WHERE id=?
-            """), (
-                request.form.get("name", "").strip(),
-                request.form.get("phone", "").strip(),
-                request.form.get("city", "").strip(),
-                request.form.get("payment_accounts", "").strip(),
-                request.form.get("warranty_note", "").strip(),
-                request.form.get("default_currency", "COP").strip().upper()[:3],
-                session.get("ws_id"),
-            ))
-            conn.commit()
-            flash("Datos del negocio guardados.")
-        ws = fetch_one(cur, "SELECT * FROM workspaces WHERE id=?", (session.get("ws_id"),))
-        if not ws: return redirect("/auth")
-        conn.close()
-        body = """
-        <div class="card">
-          <h2>Datos de tu Negocio (Salen en el PDF)</h2>
-          <form method="post">
-            <label>Nombre comercial o tuyo</label><input name="name" value="{{ ws['name'] }}" required>
-            <label>Teléfono / WhatsApp</label><input name="phone" value="{{ ws.get('phone','') }}">
-            <label>Ciudad</label><input name="city" value="{{ ws.get('city','') }}">
-            <label>Cuentas para recibir pagos (Nequi / Bancolombia)</label><input name="payment_accounts" value="{{ ws.get('payment_accounts','') }}">
-            <label>Nota de garantía o condiciones</label><textarea name="warranty_note" rows="3">{{ ws.get('warranty_note','') }}</textarea>
-            <label>Moneda</label>
-            <select name="default_currency">
-              <option value="{{ ws['default_currency'] }}">{{ ws['default_currency'] }}</option>
-              <option value="COP">COP</option><option value="USD">USD</option><option value="MXN">MXN</option><option value="EUR">EUR</option>
-            </select>
-            <button class="btn btn-primary" type="submit">Guardar Datos del Negocio</button>
-          </form>
-          <a class="btn btn-soft-r" style="width:100%;margin-top:12px" href="/logout">Cerrar sesión</a>
-        </div>"""
-        return render_page(body, active_tab="profile", kpis=kpis, ws=ws)
+    conn = get_conn()
+    cur = conn.cursor()
+    if request.method == "POST":
+        cur.execute(q("""
+            UPDATE workspaces SET name=?, phone=?, city=?, payment_accounts=?, warranty_note=?, default_currency=? WHERE id=?
+        """), (
+            request.form.get("name", "").strip(),
+            request.form.get("phone", "").strip(),
+            request.form.get("city", "").strip(),
+            request.form.get("payment_accounts", "").strip(),
+            request.form.get("warranty_note", "").strip(),
+            request.form.get("default_currency", "COP").strip().upper()[:3],
+            session["ws_id"],
+        ))
+        conn.commit()
+        flash("Datos del negocio guardados.")
+    ws = fetch_one(cur, "SELECT * FROM workspaces WHERE id=?", (session["ws_id"],))
+    kpis = get_kpis(cur, ws["id"], ws["default_currency"])
+    conn.close()
+    body = """
+    <div class="card">
+      <h2>Datos de tu Negocio (Salen en el PDF)</h2>
+      <form method="post">
+        <label>Nombre comercial o tuyo</label><input name="name" value="{{ ws['name'] }}" required>
+        <label>Teléfono / WhatsApp</label><input name="phone" value="{{ ws.get('phone','') }}">
+        <label>Ciudad</label><input name="city" value="{{ ws.get('city','') }}">
+        <label>Cuentas para recibir pagos (Nequi / Bancolombia)</label><input name="payment_accounts" value="{{ ws.get('payment_accounts','') }}">
+        <label>Nota de garantía o condiciones</label><textarea name="warranty_note" rows="3">{{ ws.get('warranty_note','') }}</textarea>
+        <label>Moneda</label>
+        <select name="default_currency">
+          <option value="{{ ws['default_currency'] }}">{{ ws['default_currency'] }}</option>
+          <option value="COP">COP</option><option value="USD">USD</option><option value="MXN">MXN</option><option value="EUR">EUR</option>
+        </select>
+        <button class="btn btn-primary" type="submit">Guardar Datos del Negocio</button>
+      </form>
+      <a class="btn btn-soft-r" style="width:100%;margin-top:12px" href="/logout">Cerrar sesión</a>
+    </div>"""
+    return render_page(body, active_tab="profile", kpis=kpis, ws=ws)
 
 @app.route("/q/<slug>")
 def public_quote(slug):
@@ -950,82 +940,3 @@ try:
         _funcs.insert(0, _pro_quote_limit_guard)
 except Exception:
     app.before_request(_pro_quote_limit_guard)
-
-def ensure_render_schema():
-    import os, sqlite3
-    if os.environ.get("DATABASE_URL"):
-        return
-    db_dir = "/tmp" if (os.path.isdir("/tmp") and os.environ.get("RENDER")) else os.environ.get("TMPDIR", ".")
-    db_path = "cotiza_global.db" if (os.path.exists("cotiza_global.db") and not os.environ.get("RENDER")) else os.path.join(db_dir, "cotiza_global.db")
-    conn = None
-    try:
-        conn = sqlite3.connect(db_path, timeout=20)
-        conn.execute("CREATE TABLE IF NOT EXISTS user_pro_plans (user_id TEXT PRIMARY KEY, pro_until TEXT, updated_at TEXT)")
-        conn.execute("CREATE TABLE IF NOT EXISTS pro_activation_codes (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT, receipt_hash TEXT, code TEXT, expires_at TEXT, created_at TEXT)")
-        conn.execute("CREATE TABLE IF NOT EXISTS pro_receipts (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT, receipt_hash TEXT, filename TEXT, amount_cop INTEGER, status TEXT, created_at TEXT)")
-        conn.execute("CREATE TABLE IF NOT EXISTS user_quote_usage (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT, created_at TEXT)")
-        conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_pro_codes_receipt_hash ON pro_activation_codes(receipt_hash)")
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_user_quote_usage_uid ON user_quote_usage(user_id)")
-        conn.commit()
-    finally:
-        if conn:
-            try:
-                conn.close()
-            except Exception:
-                pass
-
-try:
-    ensure_render_schema()
-except Exception:
-    pass
-
-def _safe_row(row, default=None):
-    return row if row is not None else default
-
-def _dict_row(row):
-    if row is None:
-        return {}
-    if isinstance(row, dict):
-        return row
-    try:
-        return dict(row)
-    except Exception:
-        return {}
-
-def _cg_val(row, key, idx=0, default=None):
-    if row is None:
-        return default
-    if isinstance(row, dict):
-        return row.get(key, default)
-    try:
-        return row[key]
-    except Exception:
-        try:
-            return row[idx]
-        except Exception:
-            return default
-
-@app.errorhandler(500)
-def _cg_handle_500(err):
-    try:
-        app.logger.exception("Unhandled 500: %s", err)
-    except Exception:
-        pass
-    return (
-        "<h3>Error interno temporal</h3><p>Revisa la sesión o intenta de nuevo.</p>"
-        '<p><a href="/auth">Ir a iniciar sesión</a> · <a href="/">Inicio</a></p>',
-        500,
-    )
-
-def _cg_row_get(row, key, idx=0, default=None):
-    if row is None:
-        return default
-    if isinstance(row, dict):
-        return row.get(key, default)
-    try:
-        return row[key]
-    except Exception:
-        try:
-            return row[idx]
-        except Exception:
-            return default
