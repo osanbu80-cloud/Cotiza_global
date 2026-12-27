@@ -706,7 +706,6 @@ def _can_create_quote(conn, uid):
     return True, None
 
 
-@app.route("/pro", methods=["GET", "POST"])
 def pro_panel():
     import datetime as dt_mod, hashlib, os, random, sqlite3, string
     nequi_show = "3043711233"
@@ -784,6 +783,141 @@ def pro_panel():
 
     alert = f'<div style="background:#fef2f2;color:#991b1b;padding:12px;border-radius:10px;margin:10px 0;font-weight:700">{err}</div>' if err else (f'<div style="background:#ecfdf5;color:#065f46;padding:12px;border-radius:10px;margin:10px 0;font-weight:700">{msg}</div>' if msg else '')
     active = f'<div style="background:#eff6ff;color:#1e3a8a;padding:12px;border-radius:10px;margin:10px 0"><b>PRO activo 30 dias</b><br>Codigo: <code>{code_issued}</code><br>Vence: {expires_str}</div>' if code_issued else ''
+    return f"""<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Cotiza Pro</title>
+<style>body{{font-family:system-ui,sans-serif;background:#f3f4f6;margin:0;padding:16px 16px 90px}}.card{{max-width:520px;margin:0 auto;background:#fff;border-radius:16px;padding:20px}}.box{{display:flex;justify-content:space-between;align-items:center;background:#f9fafb;border:1px solid #d1d5db;border-radius:10px;padding:12px;margin:12px 0;font-weight:800;font-size:19px}}.btn{{width:100%;border:0;border-radius:10px;padding:14px;background:#2563eb;color:#fff;font-weight:700;font-size:16px;margin-top:10px}}.copy{{border:0;border-radius:8px;padding:9px 12px;background:#111827;color:#fff;font-weight:700}}.nav{{position:fixed;left:0;right:0;bottom:0;display:grid;grid-template-columns:repeat(4,1fr);background:#fff;border-top:1px solid #e5e7eb}}.nav a{{padding:12px 4px;text-align:center;text-decoration:none;color:#374151;font-weight:600}}.nav a.active{{color:#2563eb;border-top:3px solid #2563eb}}</style></head>
+<body><div class="card"><h2>Cotiza Pro</h2><p>Consigna Nequi a este numero al <b>{nequi_show}</b>.</p>
+<div class="box"><span>{nequi_show}</span><button type="button" class="copy" onclick="navigator.clipboard?.writeText('{nequi_raw}').catch(()=>{{}});this.textContent='Copiado'">Copiar</button></div>
+{alert}{active}
+<form method="POST" enctype="multipart/form-data"><input type="file" name="receipt" accept="image/*,application/pdf" required style="width:100%;margin-top:6px"><button class="btn" type="submit">Subir comprobante y activar 30 dias</button></form></div>
+<nav class="nav"><a href="/">+ Cotizar</a><a href="/orders">Ordenes</a><a href="/profile">Mi Negocio</a><a href="/pro" class="active">Pro</a></nav></body></html>"""
+def get_pro_status(user_key=None):
+    import datetime as dt_mod, os, sqlite3
+    key = str(user_key or "").strip()
+    if not key:
+        return {"active": False, "code": "", "expires_at": "", "user_key": ""}
+    db_path = "cotiza_global.db" if os.path.exists("cotiza_global.db") else os.path.join(os.environ.get("TMPDIR", "."), "cotiza_global.db")
+    conn = None
+    try:
+        conn = sqlite3.connect(db_path, timeout=15)
+        conn.row_factory = sqlite3.Row
+        conn.execute("CREATE TABLE IF NOT EXISTS user_pro_plans (user_id TEXT PRIMARY KEY, pro_until TEXT, updated_at TEXT)")
+        conn.execute("CREATE TABLE IF NOT EXISTS pro_activation_codes (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT, receipt_hash TEXT, code TEXT, expires_at TEXT, created_at TEXT)")
+        row = conn.execute("SELECT pro_until FROM user_pro_plans WHERE CAST(user_id AS TEXT)=?", (key,)).fetchone()
+        code_row = conn.execute("SELECT code, expires_at FROM pro_activation_codes WHERE CAST(user_id AS TEXT)=? ORDER BY id DESC LIMIT 1", (key,)).fetchone()
+        pro_until = (row["pro_until"] if row and row["pro_until"] else "")
+        active = False
+        if pro_until:
+            try:
+                exp_dt = dt_mod.datetime.strptime(pro_until.replace(" UTC", ""), "%Y-%m-%d %H:%M")
+                active = exp_dt > dt_mod.datetime.utcnow()
+            except Exception:
+                active = True
+        return {"active": active, "code": (code_row["code"] if code_row else ""), "expires_at": pro_until or (code_row["expires_at"] if code_row else ""), "user_key": key}
+    except Exception:
+        return {"active": False, "code": "", "expires_at": "", "user_key": key}
+    finally:
+        if conn:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+@app.route("/pro", methods=["GET", "POST"])
+def pro_panel():
+    import datetime as dt_mod, hashlib, os, random, sqlite3, string, uuid
+    nequi_show = "3043711233"
+    nequi_raw = "3043711233"
+
+    auth_uid = session.get("user_id") or session.get("workspace_id")
+    if auth_uid is not None and str(auth_uid).strip() != "":
+        uid = f"u:{str(auth_uid).strip()}"
+    else:
+        uid = str(session.get("pro_uid") or "").strip()
+        if not uid:
+            uid = "anon:" + uuid.uuid4().hex[:16]
+            session["pro_uid"] = uid
+
+    msg = err = code_issued = expires_str = ""
+    conn = None
+    try:
+        db_path = "cotiza_global.db" if os.path.exists("cotiza_global.db") else os.path.join(os.environ.get("TMPDIR", "."), "cotiza_global.db")
+        conn = sqlite3.connect(db_path, timeout=15)
+        conn.row_factory = sqlite3.Row
+        conn.execute("CREATE TABLE IF NOT EXISTS user_pro_plans (user_id TEXT PRIMARY KEY, pro_until TEXT, updated_at TEXT)")
+        conn.execute("CREATE TABLE IF NOT EXISTS pro_activation_codes (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT, receipt_hash TEXT, code TEXT, expires_at TEXT, created_at TEXT)")
+        conn.execute("CREATE TABLE IF NOT EXISTS pro_receipts (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT, receipt_hash TEXT, filename TEXT, amount_cop INTEGER, status TEXT, created_at TEXT)")
+        c_plans = {r["name"] for r in conn.execute("PRAGMA table_info(user_pro_plans)").fetchall()}
+        c_codes = {r["name"] for r in conn.execute("PRAGMA table_info(pro_activation_codes)").fetchall()}
+        c_rec = {r["name"] for r in conn.execute("PRAGMA table_info(pro_receipts)").fetchall()}
+
+        if request.method == "POST":
+            f = request.files.get("receipt") or request.files.get("comprobante") or request.files.get("file")
+            data = f.read() if (f and f.filename) else b""
+            if not data:
+                err = "Sube el comprobante de Nequi para activar."
+            else:
+                rhash = hashlib.sha256(data).hexdigest()
+                now = dt_mod.datetime.utcnow()
+                other = conn.execute(
+                    "SELECT user_id FROM pro_activation_codes WHERE receipt_hash=? AND TRIM(CAST(user_id AS TEXT))!=TRIM(?) LIMIT 1",
+                    (rhash, str(uid)),
+                ).fetchone()
+                if other:
+                    err = "Este comprobante ya fue usado por otra cuenta."
+                else:
+                    own = conn.execute(
+                        "SELECT code, expires_at FROM pro_activation_codes WHERE receipt_hash=? AND CAST(user_id AS TEXT)=? ORDER BY id DESC LIMIT 1",
+                        (rhash, uid),
+                    ).fetchone()
+                    if own:
+                        code_issued, expires_str = own["code"], own["expires_at"]
+                        msg = f"Comprobante ya validado para tu cuenta ({code_issued})."
+                    else:
+                        exp = now + dt_mod.timedelta(days=30)
+                        suf = "".join(random.choices(string.ascii_uppercase + string.digits, k=6))
+                        code_issued = f"PRO-{now.strftime('%y%m')}-{suf}"
+                        expires_str = exp.strftime("%Y-%m-%d %H:%M UTC")
+                        rec_dir = os.path.join(os.environ.get("TMPDIR", "."), "pro_receipts", hashlib.sha256(uid.encode()).hexdigest()[:12])
+                        os.makedirs(rec_dir, exist_ok=True)
+                        fname = os.path.join(rec_dir, f"{now.strftime('%Y%m%d_%H%M%S')}_{rhash[:12]}.jpg")
+                        with open(fname, "wb") as out:
+                            out.write(data)
+                        if {"user_id", "receipt_hash", "code", "expires_at"}.issubset(c_codes):
+                            if "created_at" in c_codes:
+                                conn.execute("INSERT INTO pro_activation_codes (user_id, receipt_hash, code, expires_at, created_at) VALUES (?,?,?,?,?)", (uid, rhash, code_issued, expires_str, now.isoformat()))
+                            else:
+                                conn.execute("INSERT INTO pro_activation_codes (user_id, receipt_hash, code, expires_at) VALUES (?,?,?,?)", (uid, rhash, code_issued, expires_str))
+                        if {"user_id", "receipt_hash", "filename", "amount_cop", "status"}.issubset(c_rec):
+                            if "created_at" in c_rec:
+                                conn.execute("INSERT INTO pro_receipts (user_id, receipt_hash, filename, amount_cop, status, created_at) VALUES (?,?,?,?,?,?)", (uid, rhash, fname, 14900, "approved", now.isoformat()))
+                            else:
+                                conn.execute("INSERT INTO pro_receipts (user_id, receipt_hash, filename, amount_cop, status) VALUES (?,?,?,?,?)", (uid, rhash, fname, 14900, "approved"))
+                        if {"user_id", "pro_until"}.issubset(c_plans):
+                            if "updated_at" in c_plans:
+                                conn.execute("INSERT OR REPLACE INTO user_pro_plans (user_id, pro_until, updated_at) VALUES (?,?,?)", (uid, expires_str, now.isoformat()))
+                            else:
+                                conn.execute("INSERT OR REPLACE INTO user_pro_plans (user_id, pro_until) VALUES (?,?)", (uid, expires_str))
+                        conn.commit()
+                        msg = f"30 dias de cotizaciones ilimitadas activados solo para tu cuenta. Codigo: {code_issued}"
+
+        st = get_pro_status(uid)
+        if st["active"]:
+            code_issued = code_issued or st["code"]
+            expires_str = st["expires_at"]
+        else:
+            code_issued = ""
+            expires_str = ""
+    except Exception as e:
+        err = f"Error: {e}"
+    finally:
+        if conn:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+    alert = f'<div style="background:#fef2f2;color:#991b1b;padding:12px;border-radius:10px;margin:10px 0;font-weight:700">{err}</div>' if err else (f'<div style="background:#ecfdf5;color:#065f46;padding:12px;border-radius:10px;margin:10px 0;font-weight:700">{msg}</div>' if msg else '')
+    active = f'<div style="background:#eff6ff;color:#1e3a8a;padding:12px;border-radius:10px;margin:10px 0"><b>PRO activo 30 dias (solo esta cuenta)</b><br>Codigo: <code>{code_issued}</code><br>Vence: {expires_str}</div>' if code_issued else '<div style="background:#f9fafb;color:#374151;padding:12px;border-radius:10px;margin:10px 0">Plan actual: <b>Gratis</b> (activa 30 dias subiendo tu comprobante).</div>'
     return f"""<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Cotiza Pro</title>
 <style>body{{font-family:system-ui,sans-serif;background:#f3f4f6;margin:0;padding:16px 16px 90px}}.card{{max-width:520px;margin:0 auto;background:#fff;border-radius:16px;padding:20px}}.box{{display:flex;justify-content:space-between;align-items:center;background:#f9fafb;border:1px solid #d1d5db;border-radius:10px;padding:12px;margin:12px 0;font-weight:800;font-size:19px}}.btn{{width:100%;border:0;border-radius:10px;padding:14px;background:#2563eb;color:#fff;font-weight:700;font-size:16px;margin-top:10px}}.copy{{border:0;border-radius:8px;padding:9px 12px;background:#111827;color:#fff;font-weight:700}}.nav{{position:fixed;left:0;right:0;bottom:0;display:grid;grid-template-columns:repeat(4,1fr);background:#fff;border-top:1px solid #e5e7eb}}.nav a{{padding:12px 4px;text-align:center;text-decoration:none;color:#374151;font-weight:600}}.nav a.active{{color:#2563eb;border-top:3px solid #2563eb}}</style></head>
 <body><div class="card"><h2>Cotiza Pro</h2><p>Consigna Nequi a este numero al <b>{nequi_show}</b>.</p>
