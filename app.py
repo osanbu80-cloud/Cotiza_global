@@ -156,9 +156,9 @@ LAYOUT = """<!doctype html><html lang="es"><head>
 </nav>
 {% endif %}
 <nav class="nav">
-  <a href="/orders" class="{% if request.path == '/orders' %}active{% endif %}">+ Cotizar</a>
+  <a href="/" class="{% if request.path == '/' %}active{% endif %}">+ Cotizar</a>
   <a href="/orders" class="{% if request.path == '/orders' %}active{% endif %}">Órdenes</a>
-  <a href="/settings" class="{% if request.path == '/settings' %}active{% endif %}">Mi Negocio</a>
+  <a href="/profile" class="{% if request.path == '/profile' %}active{% endif %}">Mi Negocio</a>
   <a href="/pro" class="{% if request.path == '/pro' %}active{% endif %}">Pro</a>
 </nav>
 </body></html>"""
@@ -824,9 +824,9 @@ def pro_panel():
     </div>
   </div>
   <nav class="nav">
-  <a href="/orders" class="{% if request.path == '/orders' %}active{% endif %}">+ Cotizar</a>
+  <a href="/" class="{% if request.path == '/' %}active{% endif %}">+ Cotizar</a>
   <a href="/orders" class="{% if request.path == '/orders' %}active{% endif %}">Órdenes</a>
-  <a href="/settings" class="{% if request.path == '/settings' %}active{% endif %}">Mi Negocio</a>
+  <a href="/profile" class="{% if request.path == '/profile' %}active{% endif %}">Mi Negocio</a>
   <a href="/pro" class="{% if request.path == '/pro' %}active{% endif %}">Pro</a>
 </nav>
 </body>
