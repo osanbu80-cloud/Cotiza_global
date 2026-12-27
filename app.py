@@ -795,7 +795,12 @@ def pro_panel():
                         out.write(data)
                     if {"user_id", "receipt_hash", "code", "expires_at"}.issubset(c_codes):
                         if "created_at" in c_codes:
-                            conn.execute("INSERT INTO pro_activation_codes (user_id, receipt_hash, code, expires_at, created_at) VALUES (?,?,?,?,?)", (str(uid), rhash, code_issued, expires_str, now.isoformat()))
+                            try:
+                                conn.execute("INSERT INTO pro_activation_codes (user_id, receipt_hash, code, expires_at, created_at) VALUES (?,?,?,?,?)", (str(uid), rhash, code_issued, expires_str, now.isoformat()))
+                            except sqlite3.IntegrityError:
+                                err = "Este comprobante ya fue usado por otra cuenta."
+                                code_issued = expires_str = ""
+                                raise RuntimeError("DUP_RECEIPT")
                         else:
                             conn.execute("INSERT INTO pro_activation_codes (user_id, receipt_hash, code, expires_at) VALUES (?,?,?,?)", (str(uid), rhash, code_issued, expires_str))
                     if {"user_id", "receipt_hash", "filename", "amount_cop", "status"}.issubset(c_rec):
@@ -818,6 +823,9 @@ def pro_panel():
         else:
             code_issued = ""
             expires_str = ""
+    except RuntimeError as e:
+        if str(e) != "DUP_RECEIPT":
+            err = f"Error: {e}"
     except Exception as e:
         err = f"Error: {e}"
     finally:
