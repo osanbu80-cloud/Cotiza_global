@@ -8,3 +8,5 @@ cotiza.log
 cotiza_global.db-journal
 pro_receipts/
 uploads/
+*.db-wal
+*.db-shm

@@ -940,3 +940,31 @@ try:
         _funcs.insert(0, _pro_quote_limit_guard)
 except Exception:
     app.before_request(_pro_quote_limit_guard)
+
+def ensure_render_schema():
+    import os, sqlite3
+    if os.environ.get("DATABASE_URL"):
+        return
+    db_dir = "/tmp" if (os.path.isdir("/tmp") and os.environ.get("RENDER")) else os.environ.get("TMPDIR", ".")
+    db_path = "cotiza_global.db" if (os.path.exists("cotiza_global.db") and not os.environ.get("RENDER")) else os.path.join(db_dir, "cotiza_global.db")
+    conn = None
+    try:
+        conn = sqlite3.connect(db_path, timeout=20)
+        conn.execute("CREATE TABLE IF NOT EXISTS user_pro_plans (user_id TEXT PRIMARY KEY, pro_until TEXT, updated_at TEXT)")
+        conn.execute("CREATE TABLE IF NOT EXISTS pro_activation_codes (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT, receipt_hash TEXT, code TEXT, expires_at TEXT, created_at TEXT)")
+        conn.execute("CREATE TABLE IF NOT EXISTS pro_receipts (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT, receipt_hash TEXT, filename TEXT, amount_cop INTEGER, status TEXT, created_at TEXT)")
+        conn.execute("CREATE TABLE IF NOT EXISTS user_quote_usage (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT, created_at TEXT)")
+        conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_pro_codes_receipt_hash ON pro_activation_codes(receipt_hash)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_user_quote_usage_uid ON user_quote_usage(user_id)")
+        conn.commit()
+    finally:
+        if conn:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+try:
+    ensure_render_schema()
+except Exception:
+    pass
