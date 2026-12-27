@@ -705,6 +705,75 @@ def _can_create_quote(conn, uid):
         return False, f"Alcanzaste el límite de {FREE_QUOTE_LIMIT} cotizaciones gratis. Activa PRO ($14.900 / 30 días) en el panel Pro."
     return True, None
 
+def resolve_pro_uid():
+    import uuid
+    auth_uid = session.get("user_id") or session.get("workspace_id")
+    if auth_uid is not None and str(auth_uid).strip() != "":
+        return f"u:{str(auth_uid).strip()}"
+    uid = str(session.get("pro_uid") or "").strip()
+    if not uid:
+        uid = "anon:" + uuid.uuid4().hex[:16]
+        session["pro_uid"] = uid
+    return uid
+
+
+def count_user_quotes(uid):
+    import os, sqlite3
+    key = str(uid or "").strip()
+    if not key:
+        return 0
+    db_path = "cotiza_global.db" if os.path.exists("cotiza_global.db") else os.path.join(os.environ.get("TMPDIR", "."), "cotiza_global.db")
+    conn = None
+    try:
+        conn = sqlite3.connect(db_path, timeout=15)
+        conn.row_factory = sqlite3.Row
+        conn.execute("CREATE TABLE IF NOT EXISTS user_quote_usage (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT, created_at TEXT)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_user_quote_usage_uid ON user_quote_usage(user_id)")
+        row = conn.execute("SELECT COUNT(*) AS c FROM user_quote_usage WHERE TRIM(CAST(user_id AS TEXT))=?", (key,)).fetchone()
+        return int(row["c"] if row and row["c"] is not None else 0)
+    except Exception:
+        return 0
+    finally:
+        if conn:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+
+def enforce_free_quote_limit(limit=10, consume=False):
+    import datetime as dt_mod, os, sqlite3
+    uid = resolve_pro_uid()
+    st = get_pro_status(uid) if "get_pro_status" in globals() else {"active": False}
+    if st.get("active"):
+        return None
+    used = count_user_quotes(uid)
+    if used >= limit:
+        nequi = "3043711233"
+        html = f"""<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Limite gratis alcanzado</title>
+<style>body{{font-family:system-ui,sans-serif;background:#f3f4f6;margin:0;padding:20px}}.card{{max-width:520px;margin:24px auto;background:#fff;border-radius:16px;padding:22px;box-shadow:0 6px 24px rgba(0,0,0,.07)}}.err{{background:#fef2f2;color:#991b1b;border:1px solid #fecaca;padding:12px;border-radius:10px;font-weight:700;margin:12px 0}}.box{{background:#f9fafb;border:1px solid #d1d5db;border-radius:10px;padding:12px;font-size:20px;font-weight:800;margin:12px 0}}.btn{{display:block;text-align:center;text-decoration:none;background:#2563eb;color:#fff;padding:14px;border-radius:10px;font-weight:700;margin-top:14px}}</style></head>
+<body><div class="card"><h2>Limite de {limit} cotizaciones gratis alcanzado</h2>
+<div class="err">Ya completaste tus {limit} cotizaciones gratuitas en esta cuenta. Para liberar el mes (30 dias ilimitados), consigna a Nequi:</div>
+<div class="box">{nequi}</div>
+<p>Luego sube el comprobante en <b>Pro</b> para activar tu acceso individual.</p>
+<a class="btn" href="/pro">Ir a Pro y subir comprobante</a></div></body></html>"""
+        return (html, 402)
+    if consume:
+        db_path = "cotiza_global.db" if os.path.exists("cotiza_global.db") else os.path.join(os.environ.get("TMPDIR", "."), "cotiza_global.db")
+        conn = None
+        try:
+            conn = sqlite3.connect(db_path, timeout=15)
+            conn.execute("CREATE TABLE IF NOT EXISTS user_quote_usage (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT, created_at TEXT)")
+            conn.execute("INSERT INTO user_quote_usage (user_id, created_at) VALUES (?,?)", (uid, dt_mod.datetime.utcnow().isoformat()))
+            conn.commit()
+        finally:
+            if conn:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+    return None
+
 def get_pro_status(user_key=None):
     import datetime as dt_mod, os, sqlite3
     key = str(user_key or "").strip()
@@ -796,8 +865,7 @@ def pro_panel():
                     if {"user_id", "receipt_hash", "code", "expires_at"}.issubset(c_codes):
                         if "created_at" in c_codes:
                             try:
-                                try:
-                                conn.execute("INSERT INTO pro_activation_codes (user_id, receipt_hash, code, expires_at, created_at) VALUES (?,?,?,?,?)", (str(uid), rhash, code_issued, expires_str, now.isoformat()))
+                                    conn.execute("INSERT INTO pro_activation_codes (user_id, receipt_hash, code, expires_at, created_at) VALUES (?,?,?,?,?)", (str(uid), rhash, code_issued, expires_str, now.isoformat()))
                             except sqlite3.IntegrityError:
                                 err = "Este comprobante ya fue usado por otra cuenta."
                                 code_issued = expires_str = ""
