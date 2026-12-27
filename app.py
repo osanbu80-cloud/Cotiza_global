@@ -150,11 +150,7 @@ LAYOUT = """<!doctype html><html lang="es"><head>
   {{ body|safe }}
 </div>
 {% if session.get("ws_id") %}
-<nav class="bottom-nav">
-  <a href="/" class="{{ 'active' if active_tab=='quote' else '' }}">+ Cotizar</a>
-  <a href="/orders" class="{{ 'active' if active_tab=='orders' else '' }}">Órdenes</a>
-  <a href="/profile" class="{{ 'active' if active_tab=='profile' else '' }}">Mi Negocio</a>
-</nav>
+<nav class="bottom-nav" style="position:fixed;left:0;right:0;bottom:0;display:grid;grid-template-columns:repeat(4,1fr);background:#fff;border-top:1px solid #e5e7eb;z-index:999;"><a href="/" style="padding:12px 4px;text-align:center;text-decoration:none;font-weight:600;color:#111827;">+ Cotizar</a><a href="/orders" style="padding:12px 4px;text-align:center;text-decoration:none;font-weight:600;color:#111827;">Órdenes</a><a href="/profile" style="padding:12px 4px;text-align:center;text-decoration:none;font-weight:600;color:#111827;">Mi Negocio</a><a href="/pro" style="padding:12px 4px;text-align:center;text-decoration:none;font-weight:700;color:#2563eb;">Pro</a></nav>
 {% endif %}
 <nav class="nav">
   <a href="/" class="{% if request.path == '/' %}active{% endif %}">+ Cotizar</a>
