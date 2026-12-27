@@ -68,6 +68,12 @@ from pdf_gen import build_quote_pdf, fmt_money
 import os, random, sqlite3, string, traceback
 
 app = Flask(__name__)
+
+app.config.setdefault("SECRET_KEY", os.environ.get("SECRET_KEY", "cotiza-global-stable-key-2026"))
+app.config["SESSION_COOKIE_HTTPONLY"] = True
+app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+app.config["SESSION_COOKIE_SECURE"] = os.environ.get("FLASK_ENV") == "production" or bool(os.environ.get("RENDER"))
+
 app.secret_key = os.environ.get("SECRET_KEY", "dev-secret-change-me")
 APP_NAME = os.environ.get("APP_NAME", "Cotiza Global")
 
@@ -341,8 +347,6 @@ def logout():
 @app.route("/", methods=["GET", "POST"])
 @login_required
 def dashboard():
-    # _cg_safe_index_done
-    try:
 
         conn = get_conn()
         cur = conn.cursor()
@@ -477,18 +481,6 @@ def dashboard():
           calc();
         </script>"""
         return render_page(body, active_tab="quote", kpis=kpis, ws=ws)
-    except Exception as _cg_exc:
-        try:
-            app.logger.exception('GET / guarded fallback: %s', _cg_exc)
-        except Exception:
-            pass
-        session.pop('ws_id', None)
-        try:
-            if request.method == 'GET':
-                return redirect('/auth')
-        except Exception:
-            pass
-        return _cg_handle_500(_cg_exc)
 
 @app.route("/orders", methods=["GET", "POST"])
 @login_required
@@ -558,44 +550,45 @@ def orders():
 @app.route("/profile", methods=["GET", "POST"])
 @login_required
 def profile():
-    conn = get_conn()
-    cur = conn.cursor()
-    if request.method == "POST":
-        cur.execute(q("""
-            UPDATE workspaces SET name=?, phone=?, city=?, payment_accounts=?, warranty_note=?, default_currency=? WHERE id=?
-        """), (
-            request.form.get("name", "").strip(),
-            request.form.get("phone", "").strip(),
-            request.form.get("city", "").strip(),
-            request.form.get("payment_accounts", "").strip(),
-            request.form.get("warranty_note", "").strip(),
-            request.form.get("default_currency", "COP").strip().upper()[:3],
-            session.get("ws_id"),
-        ))
-        conn.commit()
-        flash("Datos del negocio guardados.")
-    ws = fetch_one(cur, "SELECT * FROM workspaces WHERE id=?", (session.get("ws_id"),))
-    if not ws: return redirect("/auth")
-    conn.close()
-    body = """
-    <div class="card">
-      <h2>Datos de tu Negocio (Salen en el PDF)</h2>
-      <form method="post">
-        <label>Nombre comercial o tuyo</label><input name="name" value="{{ ws['name'] }}" required>
-        <label>Teléfono / WhatsApp</label><input name="phone" value="{{ ws.get('phone','') }}">
-        <label>Ciudad</label><input name="city" value="{{ ws.get('city','') }}">
-        <label>Cuentas para recibir pagos (Nequi / Bancolombia)</label><input name="payment_accounts" value="{{ ws.get('payment_accounts','') }}">
-        <label>Nota de garantía o condiciones</label><textarea name="warranty_note" rows="3">{{ ws.get('warranty_note','') }}</textarea>
-        <label>Moneda</label>
-        <select name="default_currency">
-          <option value="{{ ws['default_currency'] }}">{{ ws['default_currency'] }}</option>
-          <option value="COP">COP</option><option value="USD">USD</option><option value="MXN">MXN</option><option value="EUR">EUR</option>
-        </select>
-        <button class="btn btn-primary" type="submit">Guardar Datos del Negocio</button>
-      </form>
-      <a class="btn btn-soft-r" style="width:100%;margin-top:12px" href="/logout">Cerrar sesión</a>
-    </div>"""
-    return render_page(body, active_tab="profile", kpis=kpis, ws=ws)
+
+        conn = get_conn()
+        cur = conn.cursor()
+        if request.method == "POST":
+            cur.execute(q("""
+                UPDATE workspaces SET name=?, phone=?, city=?, payment_accounts=?, warranty_note=?, default_currency=? WHERE id=?
+            """), (
+                request.form.get("name", "").strip(),
+                request.form.get("phone", "").strip(),
+                request.form.get("city", "").strip(),
+                request.form.get("payment_accounts", "").strip(),
+                request.form.get("warranty_note", "").strip(),
+                request.form.get("default_currency", "COP").strip().upper()[:3],
+                session.get("ws_id"),
+            ))
+            conn.commit()
+            flash("Datos del negocio guardados.")
+        ws = fetch_one(cur, "SELECT * FROM workspaces WHERE id=?", (session.get("ws_id"),))
+        if not ws: return redirect("/auth")
+        conn.close()
+        body = """
+        <div class="card">
+          <h2>Datos de tu Negocio (Salen en el PDF)</h2>
+          <form method="post">
+            <label>Nombre comercial o tuyo</label><input name="name" value="{{ ws['name'] }}" required>
+            <label>Teléfono / WhatsApp</label><input name="phone" value="{{ ws.get('phone','') }}">
+            <label>Ciudad</label><input name="city" value="{{ ws.get('city','') }}">
+            <label>Cuentas para recibir pagos (Nequi / Bancolombia)</label><input name="payment_accounts" value="{{ ws.get('payment_accounts','') }}">
+            <label>Nota de garantía o condiciones</label><textarea name="warranty_note" rows="3">{{ ws.get('warranty_note','') }}</textarea>
+            <label>Moneda</label>
+            <select name="default_currency">
+              <option value="{{ ws['default_currency'] }}">{{ ws['default_currency'] }}</option>
+              <option value="COP">COP</option><option value="USD">USD</option><option value="MXN">MXN</option><option value="EUR">EUR</option>
+            </select>
+            <button class="btn btn-primary" type="submit">Guardar Datos del Negocio</button>
+          </form>
+          <a class="btn btn-soft-r" style="width:100%;margin-top:12px" href="/logout">Cerrar sesión</a>
+        </div>"""
+        return render_page(body, active_tab="profile", kpis=kpis, ws=ws)
 
 @app.route("/q/<slug>")
 def public_quote(slug):
