@@ -155,6 +155,12 @@ LAYOUT = """<!doctype html><html lang="es"><head>
   <a href="/profile" class="{{ 'active' if active_tab=='profile' else '' }}">Mi Negocio</a>
 </nav>
 {% endif %}
+<nav class="nav">
+  <a href="/orders" class="{% if request.path == '/orders' %}active{% endif %}">+ Cotizar</a>
+  <a href="/orders" class="{% if request.path == '/orders' %}active{% endif %}">Órdenes</a>
+  <a href="/settings" class="{% if request.path == '/settings' %}active{% endif %}">Mi Negocio</a>
+  <a href="/pro" class="{% if request.path == '/pro' %}active{% endif %}">Pro</a>
+</nav>
 </body></html>"""
 
 def get_kpis(cur, ws_id, currency):
