@@ -809,7 +809,7 @@ def pro_panel():
     <div class="card">
       <h3 style="margin:0 0 6px">Pagar por llave Nequi — $14.900 COP</h3>
       <p style="color:#475569;margin:0">Consigna a la llave Nequi y sube tu comprobante para activar 30 días ilimitados:</p>
-      <div class="keybox">Llave Nequi: {{ nequi_key }}</div>
+      <div class="keybox" style="display:flex;align-items:center;justify-content:space-between;gap:10px"><span id="nequiVal">Llave Nequi: {{ nequi_key }}</span><button type="button" onclick="copyNequi()" style="width:auto;padding:8px 14px;font-size:13px;border-radius:10px">Copiar</button></div><script>function copyNequi(){const t="{{ nequi_key }}";if(navigator.clipboard){navigator.clipboard.writeText(t).catch(()=>{});}const el=document.createElement("textarea");el.value=t;document.body.appendChild(el);el.select();try{document.execCommand("copy");}catch(e){}el.remove();}</script>
       <form method="post" action="/pro" enctype="multipart/form-data">
         <label for="receipt"><strong>Comprobante de pago (imagen)</strong></label>
         <input id="receipt" name="receipt" type="file" accept="image/*" required>
