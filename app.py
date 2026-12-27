@@ -55,13 +55,6 @@ AUTH_FLASH_HTML = """<!doctype html>
     }
     setMode("{{ mode or 'login' }}");
   </script>
-<nav class="bottom-nav" style="position:fixed;left:0;right:0;bottom:0;display:grid;grid-template-columns:repeat(4,1fr);background:#fff;border-top:1px solid #e5e7eb;z-index:999;">
-  <a href="/" style="padding:12px 4px;text-align:center;text-decoration:none;font-weight:600;">+ Cotizar</a>
-  <a href="/orders" style="padding:12px 4px;text-align:center;text-decoration:none;font-weight:600;">Órdenes</a>
-  <a href="/profile" style="padding:12px 4px;text-align:center;text-decoration:none;font-weight:600;">Mi Negocio</a>
-  <a href="/pro" style="padding:12px 4px;text-align:center;text-decoration:none;font-weight:700;">Pro</a>
-</nav>
-<style>body{padding-bottom:76px;}</style>
 </body>
 </html>"""
 
@@ -111,7 +104,7 @@ LAYOUT = """<!doctype html><html lang="es"><head>
   *{box-sizing:border-box}
   body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--text);margin:0;padding:12px 12px 86px;min-height:100vh}
   .wrap{max-width:560px;margin:0 auto}
-  .kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:12px}
+  .kpis{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:12px}
   .kpi{background:var(--card);border-radius:16px;padding:12px;box-shadow:0 2px 10px rgba(15,23,42,.05)}
   .kpi .lbl{font-size:12px;color:var(--muted);font-weight:600}
   .kpi .val{font-size:17px;font-weight:800;margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -141,7 +134,7 @@ LAYOUT = """<!doctype html><html lang="es"><head>
   .st-cancelled{background:#fee2e2;color:#b91c1c}
   .actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
   .flash{background:#dcfce7;color:#166534;padding:12px 14px;border-radius:12px;font-weight:700;margin-bottom:12px;font-size:14px}
-  .bottom-nav{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid var(--line);display:grid;grid-template-columns:repeat(4,1fr);z-index:50}
+  .bottom-nav{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid var(--line);display:grid;grid-template-columns:repeat(3,1fr);z-index:50}
   .bottom-nav a{text-decoration:none;color:var(--muted);padding:10px 6px;text-align:center;font-size:13px;font-weight:700;border-bottom:3px solid transparent}
   .bottom-nav a.active{color:var(--blue);border-bottom-color:var(--blue)}
 </style></head><body><div class="wrap">
@@ -160,7 +153,7 @@ LAYOUT = """<!doctype html><html lang="es"><head>
   <a href="/" class="{{ 'active' if active_tab=='quote' else '' }}">+ Cotizar</a>
   <a href="/orders" class="{{ 'active' if active_tab=='orders' else '' }}">Órdenes</a>
   <a href="/profile" class="{{ 'active' if active_tab=='profile' else '' }}">Mi Negocio</a>
-<a href="/pro" class="tab{% if request.path=='/pro' %} active{% endif %}">Pro</a></nav>
+</nav>
 {% endif %}
 <nav class="nav">
   <a href="/" class="{% if request.path == '/' %}active{% endif %}">+ Cotizar</a>
@@ -168,7 +161,6 @@ LAYOUT = """<!doctype html><html lang="es"><head>
   <a href="/profile" class="{% if request.path == '/profile' %}active{% endif %}">Mi Negocio</a>
   <a href="/pro" class="{% if request.path == '/pro' %}active{% endif %}">Pro</a>
 </nav>
-<style>body{padding-bottom:76px;}</style>
 </body></html>"""
 
 def get_kpis(cur, ws_id, currency):
@@ -338,8 +330,6 @@ def auth():
     }
     setMode("{{ mode or 'login' }}");
   </script>
-
-<style>body{padding-bottom:76px;}</style>
 </body>
 </html>"""
     return render_template_string(exact_auth_html, error=locals().get("error") or locals().get("err"), mode=locals().get("mode") or request.form.get("mode") or "login")
@@ -721,104 +711,134 @@ def _can_create_quote(conn, uid):
 
 @app.route("/pro", methods=["GET", "POST"])
 def pro_panel():
-    import datetime, hashlib, os, random, sqlite3, string
-    nequi_key = os.environ.get("NEQUI_KEY", "3043711233")
-    conn = sqlite3.connect("cotiza_global.db")
-    conn.row_factory = sqlite3.Row
-    if "_ensure_pro_tables" in globals():
-        _ensure_pro_tables(conn)
-    uid = session.get("user_id") or session.get("workspace_id") or 0
-    msg = ""
-    code_issued = ""
-    expires_str = ""
+    uid = session.get("user_id")
+    if not uid:
+        return redirect("/auth?next=/pro")
+    conn = get_conn()
+    _ensure_pro_tables(conn)
+    msg = None
+    err = None
 
     if request.method == "POST":
-        f = request.files.get("receipt") or request.files.get("comprobante")
+        f = request.files.get("receipt")
         if not f or not f.filename:
-            msg = "Selecciona la captura del comprobante de Nequi antes de activar."
+            err = "Sube la imagen o captura del comprobante Nequi."
         else:
             raw = f.read()
-            rhash = hashlib.sha256(raw).hexdigest()
-            dup = conn.execute(
-                "SELECT code, expires_at FROM pro_activation_codes WHERE receipt_hash=?",
-                (rhash,),
-            ).fetchone()
-            if dup:
-                code_issued = dup["code"]
-                expires_str = dup["expires_at"]
-                msg = f"Comprobante ya registrado. Código activo: {code_issued}"
+            if not raw:
+                err = "El archivo del comprobante está vacío."
             else:
-                now = datetime.datetime.utcnow()
-                exp = now + datetime.timedelta(days=30)
-                suffix = "".join(random.choices(string.ascii_uppercase + string.digits, k=6))
-                code_issued = f"PRO-{now.strftime('%y%m')}-{suffix}"
-                expires_str = exp.strftime("%Y-%m-%d %H:%M UTC")
-                os.makedirs("pro_receipts", exist_ok=True)
-                fname = f"pro_receipts/{now.strftime('%Y%m%d_%H%M%S')}_{rhash[:12]}.png"
-                with open(fname, "wb") as out:
-                    out.write(raw)
-                conn.execute(
-                    "INSERT INTO pro_activation_codes (user_id, receipt_hash, code, expires_at, created_at) VALUES (?,?,?,?,?)",
-                    (uid, rhash, code_issued, expires_str, now.isoformat()),
-                )
-                conn.execute("INSERT OR REPLACE INTO user_pro_plans (user_id, pro_until, updated_at) VALUES (?,?,?)", (uid, expires_str, now.isoformat())),
-                )
-                conn.commit()
-                session["is_pro"] = True
-                session["pro_code"] = code_issued
-                session["pro_expires"] = expires_str
-                msg = f"PRO activado por 30 días. Código: {code_issued}"
+                rhash = _hashlib.sha256(raw).hexdigest()
+                exists = conn.execute("SELECT id FROM pro_receipts WHERE receipt_hash = ?", (rhash,)).fetchone()
+                if exists:
+                    err = "Ese comprobante ya fue usado anteriormente. Sube un pago nuevo."
+                else:
+                    up_dir = pathlib.Path("uploads/receipts")
+                    up_dir.mkdir(parents=True, exist_ok=True)
+                    safe_name = f"u{uid}_{rhash[:12]}_{pathlib.Path(f.filename).name}"
+                    (up_dir / safe_name).write_bytes(raw)
+                    now = _dt.utcnow()
+                    cur_active, cur_until = _get_user_pro_status(conn, uid)
+                    base_dt = now
+                    if cur_active and cur_until:
+                        try:
+                            base_dt = max(now, _dt.fromisoformat(cur_until.replace(" UTC", "")))
+                        except Exception:
+                            base_dt = now
+                    code_issued = f"PRO-{_dt.utcnow().strftime('%y%m')}-{secrets.token_hex(3).upper()}"
+                    new_until_dt = base_dt + _td(days=30)
+                    new_until = new_until_dt.isoformat()
+                    conn.execute("INSERT INTO pro_activation_codes (user_id, receipt_hash, code, expires_at, created_at) VALUES (?, ?, ?, ?, ?)", (uid, rhash, code_issued, new_until, now.isoformat()))
+                    conn.execute(
+                        "INSERT INTO pro_receipts (user_id, receipt_hash, filename, amount_cop, status, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+                        (uid, rhash, safe_name, PRO_PRICE_COP, "active", now.isoformat()),
+                    )
+                    conn.execute(
+                        """
+                        INSERT INTO user_pro_plans (user_id, pro_until, updated_at)
+                        VALUES (?, ?, ?)
+                        ON CONFLICT(user_id) DO UPDATE SET
+                            pro_until = excluded.pro_until,
+                            updated_at = excluded.updated_at
+                        """,
+                        (uid, new_until, now.isoformat()),
+                    )
+                    conn.commit()
+                    msg = f"¡Plan PRO activado por 30 días! Código liberado: {code_issued}"
 
-    if not code_issued:
-        row = conn.execute(
-            "SELECT code, expires_at FROM pro_activation_codes WHERE user_id=? ORDER BY id DESC LIMIT 1",
-            (uid,),
-        ).fetchone()
-        if row:
-            code_issued = row["code"]
-            expires_str = row["expires_at"]
-    conn.close()
+    is_pro, pro_until_str = _get_user_pro_status(conn, uid)
+    used_quotes = _count_user_orders(conn, uid)
+    remaining_free = max(0, FREE_QUOTE_LIMIT - used_quotes)
+    nequi_key = _nequi_key()
 
-    banner = f'<div style="background:#ecfdf5;border:1px solid #10b981;color:#065f46;padding:12px;border-radius:12px;margin-bottom:14px;font-weight:600;">{msg}</div>' if msg else ""
-    active_box = (
-        f'<div style="background:#eff6ff;border:1px solid #3b82f6;padding:12px;border-radius:12px;margin-bottom:14px;">'
-        f'<div><b>Nivel PRO activo (30 días)</b></div>'
-        f'<div>Código: <code>{code_issued}</code></div>'
-        f'<div>Vence: {expires_str}</div></div>'
-        if code_issued else ""
-    )
+    html = """<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Cotiza Pro — Plan PRO</title>
+  <style>
+    body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#f3f5f8;color:#0f172a;padding:16px 16px 88px}
+    .wrap{max-width:520px;margin:0 auto}
+    .card{background:#fff;border-radius:18px;padding:20px;box-shadow:0 8px 24px rgba(15,23,42,.06);margin-bottom:14px}
+    .badge{display:inline-block;padding:5px 10px;border-radius:999px;font-weight:800;font-size:12px}
+    .on{background:#dcfce7;color:#166534}.off{background:#fef3c7;color:#92400e}
+    .keybox{background:#f8fafc;border:1px dashed #94a3b8;border-radius:12px;padding:12px;font-weight:800;font-size:18px;margin:10px 0}
+    input[type=file]{width:100%;margin:10px 0 14px}
+    button{width:100%;padding:14px;border:0;border-radius:12px;background:#2563eb;color:#fff;font-weight:800;font-size:16px;cursor:pointer}
+    .ok{background:#dcfce7;color:#166534;padding:12px;border-radius:12px;margin-bottom:12px;font-weight:700}
+    .err{background:#fee2e2;color:#991b1b;padding:12px;border-radius:12px;margin-bottom:12px;font-weight:700}
+    .nav{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid #e2e8f0;display:grid;grid-template-columns:repeat(4,1fr);text-align:center}
+    .nav a{padding:12px 6px;text-decoration:none;color:#334155;font-weight:700;font-size:13px}
+    .nav a.active{color:#2563eb;border-top:3px solid #2563eb}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+        <h2 style="margin:0">Nivel PRO</h2>
+        {% if is_pro %}<span class="badge on">ACTIVO</span>{% else %}<span class="badge off">GRATIS ({{ used_quotes }}/{{ limit }})</span>{% endif %}
+      </div>
+      <p style="color:#475569;margin:8px 0 0">
+        {% if is_pro %}
+          Cotizaciones ilimitadas vigentes hasta <strong>{{ pro_until }}</strong>.
+        {% else %}
+          Plan gratuito: hasta <strong>{{ limit }} cotizaciones</strong> (te quedan <strong>{{ remaining }}</strong>). Luego paga <strong>$14.900 COP</strong> por 30 días.
+        {% endif %}
+      </p>
+    </div>
 
-    return f"""<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Cotiza Pro — Nivel PRO</title>
-<style>
-body{{font-family:system-ui,-apple-system,sans-serif;background:#f3f4f6;margin:0;padding:16px 16px 90px;}}
-.card{{max-width:520px;margin:0 auto;background:#fff;border-radius:18px;padding:20px;box-shadow:0 6px 24px rgba(0,0,0,.06);}}
-.keybox{{display:flex;align-items:center;justify-content:space-between;background:#f9fafb;border:1px solid #d1d5db;border-radius:12px;padding:12px 14px;margin:12px 0;font-size:18px;font-weight:700;}}
-.btn{{width:100%;border:0;border-radius:12px;padding:14px;font-size:16px;font-weight:700;cursor:pointer;background:#2563eb;color:#fff;margin-top:10px;}}
-.btn-copy{{border:0;border-radius:8px;padding:8px 12px;background:#111827;color:#fff;font-weight:600;cursor:pointer;}}
-.nav{{position:fixed;left:0;right:0;bottom:0;display:grid;grid-template-columns:repeat(4,1fr);background:#fff;border-top:1px solid #e5e7eb;z-index:999;}}
-.nav a{{padding:12px 4px;text-align:center;text-decoration:none;color:#374151;font-weight:600;font-size:14px;}}
-.nav a.active{{color:#2563eb;border-top:3px solid #2563eb;}}
-</style></head><body>
-<div class="card">
-  <h2 style="margin:0 0 6px;">Cotiza Pro — 30 días ilimitados</h2>
-  <p style="margin:0 0 12px;color:#374151;">Consigna <b>$14.900 COP</b> a la llave Nequi para liberar <b>30 días de cotizaciones ilimitadas</b> y sube tu comprobante.</p>
-  <div class="keybox">
-    <span id="nequiKey">{nequi_key}</span>
-    <button type="button" class="btn-copy" onclick="navigator.clipboard?.writeText('{nequi_key}');this.textContent='Copiado'">Copiar</button>
+    {% if msg %}<div class="ok">{{ msg }}</div>{% endif %}
+    {% if err %}<div class="err">{{ err }}</div>{% endif %}
+
+    <div class="card">
+      <h3 style="margin:0 0 6px">Pagar por llave Nequi — $14.900 COP</h3>
+      <p style="color:#475569;margin:0">Consigna a la llave Nequi y sube tu comprobante para activar 30 días ilimitados:</p>
+      <div class="keybox" style="display:flex;align-items:center;justify-content:space-between;gap:10px"><span id="nequiVal">Llave Nequi: {{ nequi_key }}</span><button type="button" onclick="copyNequi()" style="width:auto;padding:8px 14px;font-size:13px;border-radius:10px">Copiar</button></div><script>function copyNequi(){const t="{{ nequi_key }}";if(navigator.clipboard){navigator.clipboard.writeText(t).catch(()=>{});}const el=document.createElement("textarea");el.value=t;document.body.appendChild(el);el.select();try{document.execCommand("copy");}catch(e){}el.remove();}</script>
+      <form method="post" action="/pro" enctype="multipart/form-data">
+        <label for="receipt"><strong>Comprobante de pago (imagen)</strong></label>
+        <input id="receipt" name="receipt" type="file" accept="image/*" required>
+        <button type="submit">Activar PRO por 30 días</button>
+      </form>
+    </div>
   </div>
-  {banner}
-  {active_box}
-  <form method="POST" enctype="multipart/form-data">
-    <label style="display:block;font-weight:600;margin-bottom:6px;">Subir comprobante de Nequi</label>
-    <input type="file" name="receipt" accept="image/*" required style="width:100%;padding:10px;border:1px solid #d1d5db;border-radius:10px;background:#fff;">
-    <button type="submit" class="btn">Subir comprobante y activar 30 días</button>
-  </form>
-</div>
-<nav class="nav">
-  <a href="/">+ Cotizar</a>
-  <a href="/orders">Órdenes</a>
-  <a href="/profile">Mi Negocio</a>
-  <a href="/pro" class="active">Pro</a>
+  <nav class="nav">
+  <a href="/" class="{% if request.path == '/' %}active{% endif %}">+ Cotizar</a>
+  <a href="/orders" class="{% if request.path == '/orders' %}active{% endif %}">Órdenes</a>
+  <a href="/profile" class="{% if request.path == '/profile' %}active{% endif %}">Mi Negocio</a>
+  <a href="/pro" class="{% if request.path == '/pro' %}active{% endif %}">Pro</a>
 </nav>
-</body></html>"""
+</body>
+</html>"""
+    return render_template_string(
+        html,
+        is_pro=is_pro,
+        pro_until=pro_until_str or "",
+        used_quotes=used_quotes,
+        limit=FREE_QUOTE_LIMIT,
+        remaining=remaining_free,
+        nequi_key=nequi_key,
+        msg=msg,
+        err=err,
+    )
