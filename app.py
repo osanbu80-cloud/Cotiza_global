@@ -922,14 +922,21 @@ def pro_panel():
 <nav class="nav"><a href="/">+ Cotizar</a><a href="/orders">Ordenes</a><a href="/profile">Mi Negocio</a><a href="/pro" class="active">Pro</a></nav></body></html>"""
 
 
-@app.before_request
+
 def _pro_quote_limit_guard():
     if request.method != "POST":
         return None
     path = (request.path or "").rstrip("/") or "/"
     if path.startswith("/pro") or path.startswith("/static") or any(k in path for k in ("login", "logout", "register", "auth", "session")):
         return None
-    if any(k in path for k in ("cotiz", "quote", "order", "orden", "pdf", "create", "save", "submit", "api")):
+    if path == "/" or any(k in path for k in ("cotiz", "quote", "order", "orden", "pdf", "create", "save", "submit", "api")):
         if "enforce_free_quote_limit" in globals():
             return enforce_free_quote_limit(10, consume=True)
     return None
+
+try:
+    _funcs = app.before_request_funcs.setdefault(None, [])
+    if _pro_quote_limit_guard not in _funcs:
+        _funcs.insert(0, _pro_quote_limit_guard)
+except Exception:
+    app.before_request(_pro_quote_limit_guard)
