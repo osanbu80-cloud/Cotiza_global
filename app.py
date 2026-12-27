@@ -921,3 +921,15 @@ def pro_panel():
 <form method="POST" enctype="multipart/form-data"><input type="file" name="receipt" accept="image/*,application/pdf" required style="width:100%;margin-top:6px"><button class="btn" type="submit">Subir comprobante y activar 30 dias</button></form></div>
 <nav class="nav"><a href="/">+ Cotizar</a><a href="/orders">Ordenes</a><a href="/profile">Mi Negocio</a><a href="/pro" class="active">Pro</a></nav></body></html>"""
 
+
+@app.before_request
+def _pro_quote_limit_guard():
+    if request.method != "POST":
+        return None
+    path = (request.path or "").rstrip("/") or "/"
+    if path.startswith("/pro") or path.startswith("/static") or any(k in path for k in ("login", "logout", "register", "auth", "session")):
+        return None
+    if any(k in path for k in ("cotiz", "quote", "order", "orden", "pdf", "create", "save", "submit", "api")):
+        if "enforce_free_quote_limit" in globals():
+            return enforce_free_quote_limit(10, consume=True)
+    return None
