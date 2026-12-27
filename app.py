@@ -558,7 +558,7 @@ def profile():
         conn.commit()
         flash("Datos del negocio guardados.")
     ws = fetch_one(cur, "SELECT * FROM workspaces WHERE id=?", (session["ws_id"],))
-    kpis = get_kpis(cur, ws["id"], ws["default_currency"])
+    if not ws: return redirect("/auth")
     conn.close()
     body = """
     <div class="card">
@@ -968,3 +968,16 @@ try:
     ensure_render_schema()
 except Exception:
     pass
+
+def _safe_row(row, default=None):
+    return row if row is not None else default
+
+def _dict_row(row):
+    if row is None:
+        return {}
+    if isinstance(row, dict):
+        return row
+    try:
+        return dict(row)
+    except Exception:
+        return {}
