@@ -65,6 +65,7 @@ from flask import Flask, request, redirect, url_for, render_template_string, ses
 from werkzeug.security import generate_password_hash, check_password_hash
 from db import get_conn, q, init_db, IS_PG
 from pdf_gen import build_quote_pdf, fmt_money
+import os, random, sqlite3, string
 
 app = Flask(__name__)
 app.secret_key = os.environ.get("SECRET_KEY", "dev-secret-change-me")
