@@ -55,6 +55,13 @@ AUTH_FLASH_HTML = """<!doctype html>
     }
     setMode("{{ mode or 'login' }}");
   </script>
+<nav class="bottom-nav" style="position:fixed;left:0;right:0;bottom:0;display:grid;grid-template-columns:repeat(4,1fr);background:#fff;border-top:1px solid #e5e7eb;z-index:999;">
+  <a href="/" style="padding:12px 4px;text-align:center;text-decoration:none;font-weight:600;">+ Cotizar</a>
+  <a href="/orders" style="padding:12px 4px;text-align:center;text-decoration:none;font-weight:600;">Órdenes</a>
+  <a href="/profile" style="padding:12px 4px;text-align:center;text-decoration:none;font-weight:600;">Mi Negocio</a>
+  <a href="/pro" style="padding:12px 4px;text-align:center;text-decoration:none;font-weight:700;">Pro</a>
+</nav>
+<style>body{padding-bottom:76px;}</style>
 </body>
 </html>"""
 
@@ -104,7 +111,7 @@ LAYOUT = """<!doctype html><html lang="es"><head>
   *{box-sizing:border-box}
   body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--text);margin:0;padding:12px 12px 86px;min-height:100vh}
   .wrap{max-width:560px;margin:0 auto}
-  .kpis{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:12px}
+  .kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:12px}
   .kpi{background:var(--card);border-radius:16px;padding:12px;box-shadow:0 2px 10px rgba(15,23,42,.05)}
   .kpi .lbl{font-size:12px;color:var(--muted);font-weight:600}
   .kpi .val{font-size:17px;font-weight:800;margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -134,7 +141,7 @@ LAYOUT = """<!doctype html><html lang="es"><head>
   .st-cancelled{background:#fee2e2;color:#b91c1c}
   .actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
   .flash{background:#dcfce7;color:#166534;padding:12px 14px;border-radius:12px;font-weight:700;margin-bottom:12px;font-size:14px}
-  .bottom-nav{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid var(--line);display:grid;grid-template-columns:repeat(3,1fr);z-index:50}
+  .bottom-nav{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid var(--line);display:grid;grid-template-columns:repeat(4,1fr);z-index:50}
   .bottom-nav a{text-decoration:none;color:var(--muted);padding:10px 6px;text-align:center;font-size:13px;font-weight:700;border-bottom:3px solid transparent}
   .bottom-nav a.active{color:var(--blue);border-bottom-color:var(--blue)}
 </style></head><body><div class="wrap">
@@ -153,7 +160,7 @@ LAYOUT = """<!doctype html><html lang="es"><head>
   <a href="/" class="{{ 'active' if active_tab=='quote' else '' }}">+ Cotizar</a>
   <a href="/orders" class="{{ 'active' if active_tab=='orders' else '' }}">Órdenes</a>
   <a href="/profile" class="{{ 'active' if active_tab=='profile' else '' }}">Mi Negocio</a>
-</nav>
+<a href="/pro" class="tab{% if request.path=='/pro' %} active{% endif %}">Pro</a></nav>
 {% endif %}
 <nav class="nav">
   <a href="/" class="{% if request.path == '/' %}active{% endif %}">+ Cotizar</a>
@@ -161,6 +168,7 @@ LAYOUT = """<!doctype html><html lang="es"><head>
   <a href="/profile" class="{% if request.path == '/profile' %}active{% endif %}">Mi Negocio</a>
   <a href="/pro" class="{% if request.path == '/pro' %}active{% endif %}">Pro</a>
 </nav>
+<style>body{padding-bottom:76px;}</style>
 </body></html>"""
 
 def get_kpis(cur, ws_id, currency):
@@ -330,6 +338,13 @@ def auth():
     }
     setMode("{{ mode or 'login' }}");
   </script>
+<nav class="bottom-nav" style="position:fixed;left:0;right:0;bottom:0;display:grid;grid-template-columns:repeat(4,1fr);background:#fff;border-top:1px solid #e5e7eb;z-index:999;">
+  <a href="/" style="padding:12px 4px;text-align:center;text-decoration:none;font-weight:600;">+ Cotizar</a>
+  <a href="/orders" style="padding:12px 4px;text-align:center;text-decoration:none;font-weight:600;">Órdenes</a>
+  <a href="/profile" style="padding:12px 4px;text-align:center;text-decoration:none;font-weight:600;">Mi Negocio</a>
+  <a href="/pro" style="padding:12px 4px;text-align:center;text-decoration:none;font-weight:700;">Pro</a>
+</nav>
+<style>body{padding-bottom:76px;}</style>
 </body>
 </html>"""
     return render_template_string(exact_auth_html, error=locals().get("error") or locals().get("err"), mode=locals().get("mode") or request.form.get("mode") or "login")
@@ -829,6 +844,7 @@ def pro_panel():
   <a href="/profile" class="{% if request.path == '/profile' %}active{% endif %}">Mi Negocio</a>
   <a href="/pro" class="{% if request.path == '/pro' %}active{% endif %}">Pro</a>
 </nav>
+<style>body{padding-bottom:76px;}</style>
 </body>
 </html>"""
     return render_template_string(
