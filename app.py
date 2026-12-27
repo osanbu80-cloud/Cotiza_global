@@ -192,12 +192,14 @@ def auth():
                             (name, email, generate_password_hash(pw), currency))
                 conn.commit()
                 ws = fetch_one(cur, "SELECT * FROM workspaces WHERE email=?", (email,))
+                if not ws: return redirect("/auth")
                 session["ws_id"] = ws["id"]
                 conn.close()
                 flash("Bienvenido.")
                 return redirect(url_for("dashboard"))
         else:
             ws = fetch_one(cur, "SELECT * FROM workspaces WHERE email=?", (email,))
+            if not ws: return redirect("/auth")
             if ws and check_password_hash(ws["password_hash"], pw):
                 session["ws_id"] = ws["id"]
                 conn.close()
@@ -341,7 +343,7 @@ def logout():
 def dashboard():
     conn = get_conn()
     cur = conn.cursor()
-    ws = fetch_one(cur, "SELECT * FROM workspaces WHERE id=?", (session["ws_id"],))
+    ws = fetch_one(cur, "SELECT * FROM workspaces WHERE id=?", (session.get("ws_id"),))
 
     if request.method == "POST":
         client_name = request.form.get("client_name", "").strip()
@@ -384,7 +386,7 @@ def dashboard():
         conn.close()
         return redirect(url_for("orders"))
 
-    kpis = get_kpis(cur, ws["id"], ws["default_currency"])
+    kpis = get_kpis(cur, _cg_val(ws, "id", 0), _cg_val(ws, "default_currency", 2, "USD"))
     conn.close()
 
     body = """
@@ -478,7 +480,7 @@ def dashboard():
 def orders():
     conn = get_conn()
     cur = conn.cursor()
-    ws = fetch_one(cur, "SELECT * FROM workspaces WHERE id=?", (session["ws_id"],))
+    ws = fetch_one(cur, "SELECT * FROM workspaces WHERE id=?", (session.get("ws_id"),))
 
     if request.method == "POST":
         oid = int(request.form.get("id", "0"))
@@ -496,7 +498,7 @@ def orders():
         conn.commit()
 
     items = fetch_all(cur, "SELECT * FROM quotes WHERE workspace_id=? ORDER BY id DESC LIMIT 100", (ws["id"],))
-    kpis = get_kpis(cur, ws["id"], ws["default_currency"])
+    kpis = get_kpis(cur, _cg_val(ws, "id", 0), _cg_val(ws, "default_currency", 2, "USD"))
     conn.close()
 
     base_url = request.host_url.rstrip("/")
@@ -553,11 +555,11 @@ def profile():
             request.form.get("payment_accounts", "").strip(),
             request.form.get("warranty_note", "").strip(),
             request.form.get("default_currency", "COP").strip().upper()[:3],
-            session["ws_id"],
+            session.get("ws_id"),
         ))
         conn.commit()
         flash("Datos del negocio guardados.")
-    ws = fetch_one(cur, "SELECT * FROM workspaces WHERE id=?", (session["ws_id"],))
+    ws = fetch_one(cur, "SELECT * FROM workspaces WHERE id=?", (session.get("ws_id"),))
     if not ws: return redirect("/auth")
     conn.close()
     body = """
@@ -981,3 +983,28 @@ def _dict_row(row):
         return dict(row)
     except Exception:
         return {}
+
+def _cg_val(row, key, idx=0, default=None):
+    if row is None:
+        return default
+    if isinstance(row, dict):
+        return row.get(key, default)
+    try:
+        return row[key]
+    except Exception:
+        try:
+            return row[idx]
+        except Exception:
+            return default
+
+@app.errorhandler(500)
+def _cg_handle_500(err):
+    try:
+        app.logger.exception("Unhandled 500: %s", err)
+    except Exception:
+        pass
+    return (
+        "<h3>Error interno temporal</h3><p>Revisa la sesión o intenta de nuevo.</p>"
+        '<p><a href="/auth">Ir a iniciar sesión</a> · <a href="/">Inicio</a></p>',
+        500,
+    )
