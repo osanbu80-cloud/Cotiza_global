@@ -708,134 +708,86 @@ def _can_create_quote(conn, uid):
 
 @app.route("/pro", methods=["GET", "POST"])
 def pro_panel():
-    uid = session.get("user_id")
-    if not uid:
-        return redirect("/auth?next=/pro")
-    conn = get_conn()
-    _ensure_pro_tables(conn)
-    msg = None
-    err = None
+    import datetime as dt_mod, hashlib, os, random, sqlite3, string
+    nequi_show = "3043711233"
+    nequi_raw = "3043711233"
+    uid = session.get("user_id") or session.get("workspace_id") or 0
+    msg = err = code_issued = expires_str = ""
+    conn = None
+    try:
+        db_path = "cotiza_global.db" if os.path.exists("cotiza_global.db") else os.path.join(os.environ.get("TMPDIR", "."), "cotiza_global.db")
+        conn = sqlite3.connect(db_path, timeout=15)
+        conn.row_factory = sqlite3.Row
+        conn.execute("CREATE TABLE IF NOT EXISTS user_pro_plans (user_id INTEGER PRIMARY KEY, pro_until TEXT, updated_at TEXT)")
+        conn.execute("CREATE TABLE IF NOT EXISTS pro_activation_codes (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, receipt_hash TEXT UNIQUE, code TEXT, expires_at TEXT, created_at TEXT)")
+        conn.execute("CREATE TABLE IF NOT EXISTS pro_receipts (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, receipt_hash TEXT, filename TEXT, amount_cop INTEGER, status TEXT, created_at TEXT)")
+        c_plans = {r["name"] for r in conn.execute("PRAGMA table_info(user_pro_plans)").fetchall()}
+        c_codes = {r["name"] for r in conn.execute("PRAGMA table_info(pro_activation_codes)").fetchall()}
+        c_rec = {r["name"] for r in conn.execute("PRAGMA table_info(pro_receipts)").fetchall()}
 
-    if request.method == "POST":
-        f = request.files.get("receipt")
-        if not f or not f.filename:
-            err = "Sube la imagen o captura del comprobante Nequi."
-        else:
-            raw = f.read()
-            if not raw:
-                err = "El archivo del comprobante está vacío."
+        if request.method == "POST":
+            f = request.files.get("receipt") or request.files.get("comprobante") or request.files.get("file")
+            data = f.read() if (f and f.filename) else b""
+            if not data:
+                err = "Sube el comprobante de Nequi para activar."
             else:
-                rhash = _hashlib.sha256(raw).hexdigest()
-                exists = conn.execute("SELECT id FROM pro_receipts WHERE receipt_hash = ?", (rhash,)).fetchone()
-                if exists:
-                    err = "Ese comprobante ya fue usado anteriormente. Sube un pago nuevo."
+                rhash = hashlib.sha256(data).hexdigest()
+                now = dt_mod.datetime.utcnow()
+                dup = conn.execute("SELECT code, expires_at FROM pro_activation_codes WHERE receipt_hash=?", (rhash,)).fetchone()
+                if dup:
+                    code_issued, expires_str = dup["code"], dup["expires_at"]
+                    msg = f"Comprobante ya validado. 30 dias activos ({code_issued})."
                 else:
-                    up_dir = pathlib.Path("uploads/receipts")
-                    up_dir.mkdir(parents=True, exist_ok=True)
-                    safe_name = f"u{uid}_{rhash[:12]}_{pathlib.Path(f.filename).name}"
-                    (up_dir / safe_name).write_bytes(raw)
-                    now = _dt.utcnow()
-                    cur_active, cur_until = _get_user_pro_status(conn, uid)
-                    base_dt = now
-                    if cur_active and cur_until:
-                        try:
-                            base_dt = max(now, _dt.fromisoformat(cur_until.replace(" UTC", "")))
-                        except Exception:
-                            base_dt = now
-                    code_issued = f"PRO-{_dt.utcnow().strftime('%y%m')}-{secrets.token_hex(3).upper()}"
-                    new_until_dt = base_dt + _td(days=30)
-                    new_until = new_until_dt.isoformat()
-                    conn.execute("INSERT INTO pro_activation_codes (user_id, receipt_hash, code, expires_at, created_at) VALUES (?, ?, ?, ?, ?)", (uid, rhash, code_issued, new_until, now.isoformat()))
-                    conn.execute(
-                        "INSERT INTO pro_receipts (user_id, receipt_hash, filename, amount_cop, status, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-                        (uid, rhash, safe_name, PRO_PRICE_COP, "active", now.isoformat()),
-                    )
-                    conn.execute(
-                        """
-                        INSERT INTO user_pro_plans (user_id, pro_until, updated_at)
-                        VALUES (?, ?, ?)
-                        ON CONFLICT(user_id) DO UPDATE SET
-                            pro_until = excluded.pro_until,
-                            updated_at = excluded.updated_at
-                        """,
-                        (uid, new_until, now.isoformat()),
-                    )
+                    exp = now + dt_mod.timedelta(days=30)
+                    suf = "".join(random.choices(string.ascii_uppercase + string.digits, k=6))
+                    code_issued = f"PRO-{now.strftime('%y%m')}-{suf}"
+                    expires_str = exp.strftime("%Y-%m-%d %H:%M UTC")
+                    rec_dir = os.path.join(os.environ.get("TMPDIR", "."), "pro_receipts")
+                    os.makedirs(rec_dir, exist_ok=True)
+                    fname = os.path.join(rec_dir, f"{now.strftime('%Y%m%d_%H%M%S')}_{rhash[:12]}.jpg")
+                    with open(fname, "wb") as out:
+                        out.write(data)
+                    if {"user_id", "receipt_hash", "code", "expires_at"}.issubset(c_codes):
+                        if "created_at" in c_codes:
+                            conn.execute("INSERT INTO pro_activation_codes (user_id, receipt_hash, code, expires_at, created_at) VALUES (?,?,?,?,?)", (uid, rhash, code_issued, expires_str, now.isoformat()))
+                        else:
+                            conn.execute("INSERT INTO pro_activation_codes (user_id, receipt_hash, code, expires_at) VALUES (?,?,?,?)", (uid, rhash, code_issued, expires_str))
+                    if {"user_id", "receipt_hash", "filename", "amount_cop", "status"}.issubset(c_rec):
+                        if "created_at" in c_rec:
+                            conn.execute("INSERT INTO pro_receipts (user_id, receipt_hash, filename, amount_cop, status, created_at) VALUES (?,?,?,?,?,?)", (uid, rhash, fname, 14900, "approved", now.isoformat()))
+                        else:
+                            conn.execute("INSERT INTO pro_receipts (user_id, receipt_hash, filename, amount_cop, status) VALUES (?,?,?,?,?)", (uid, rhash, fname, 14900, "approved"))
+                    if {"user_id", "pro_until"}.issubset(c_plans):
+                        if "updated_at" in c_plans:
+                            conn.execute("INSERT OR REPLACE INTO user_pro_plans (user_id, pro_until, updated_at) VALUES (?,?,?)", (uid, expires_str, now.isoformat()))
+                        else:
+                            conn.execute("INSERT OR REPLACE INTO user_pro_plans (user_id, pro_until) VALUES (?,?)", (uid, expires_str))
                     conn.commit()
-                    msg = f"¡Plan PRO activado por 30 días! Código liberado: {code_issued}"
+                    session["is_pro"] = True
+                    session["pro_unlimited"] = True
+                    session["pro_code"] = code_issued
+                    session["pro_expires"] = expires_str
+                    msg = f"30 dias de cotizaciones ilimitadas activados. Codigo: {code_issued}"
 
-    is_pro, pro_until_str = _get_user_pro_status(conn, uid)
-    used_quotes = _count_user_orders(conn, uid)
-    remaining_free = max(0, FREE_QUOTE_LIMIT - used_quotes)
-    nequi_key = _nequi_key()
+        if not code_issued:
+            row = conn.execute("SELECT code, expires_at FROM pro_activation_codes WHERE user_id=? ORDER BY id DESC LIMIT 1", (uid,)).fetchone()
+            if row:
+                code_issued, expires_str = row["code"], row["expires_at"]
+    except Exception as e:
+        err = f"Error: {e}"
+    finally:
+        if conn:
+            try:
+                conn.close()
+            except Exception:
+                pass
 
-    html = """<!doctype html>
-<html lang="es">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Cotiza Pro — Plan PRO</title>
-  <style>
-    body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#f3f5f8;color:#0f172a;padding:16px 16px 88px}
-    .wrap{max-width:520px;margin:0 auto}
-    .card{background:#fff;border-radius:18px;padding:20px;box-shadow:0 8px 24px rgba(15,23,42,.06);margin-bottom:14px}
-    .badge{display:inline-block;padding:5px 10px;border-radius:999px;font-weight:800;font-size:12px}
-    .on{background:#dcfce7;color:#166534}.off{background:#fef3c7;color:#92400e}
-    .keybox{background:#f8fafc;border:1px dashed #94a3b8;border-radius:12px;padding:12px;font-weight:800;font-size:18px;margin:10px 0}
-    input[type=file]{width:100%;margin:10px 0 14px}
-    button{width:100%;padding:14px;border:0;border-radius:12px;background:#2563eb;color:#fff;font-weight:800;font-size:16px;cursor:pointer}
-    .ok{background:#dcfce7;color:#166534;padding:12px;border-radius:12px;margin-bottom:12px;font-weight:700}
-    .err{background:#fee2e2;color:#991b1b;padding:12px;border-radius:12px;margin-bottom:12px;font-weight:700}
-    .nav{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid #e2e8f0;display:grid;grid-template-columns:repeat(4,1fr);text-align:center}
-    .nav a{padding:12px 6px;text-decoration:none;color:#334155;font-weight:700;font-size:13px}
-    .nav a.active{color:#2563eb;border-top:3px solid #2563eb}
-  </style>
-</head>
-<body>
-  <div class="wrap">
-    <div class="card">
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
-        <h2 style="margin:0">Nivel PRO</h2>
-        {% if is_pro %}<span class="badge on">ACTIVO</span>{% else %}<span class="badge off">GRATIS ({{ used_quotes }}/{{ limit }})</span>{% endif %}
-      </div>
-      <p style="color:#475569;margin:8px 0 0">
-        {% if is_pro %}
-          Cotizaciones ilimitadas vigentes hasta <strong>{{ pro_until }}</strong>.
-        {% else %}
-          Plan gratuito: hasta <strong>{{ limit }} cotizaciones</strong> (te quedan <strong>{{ remaining }}</strong>). Luego paga <strong>$14.900 COP</strong> por 30 días.
-        {% endif %}
-      </p>
-    </div>
-
-    {% if msg %}<div class="ok">{{ msg }}</div>{% endif %}
-    {% if err %}<div class="err">{{ err }}</div>{% endif %}
-
-    <div class="card">
-      <h3 style="margin:0 0 6px">Pagar por llave Nequi — $14.900 COP</h3>
-      <p style="color:#475569;margin:0">Consigna a la llave Nequi y sube tu comprobante para activar 30 días ilimitados:</p>
-      <div class="keybox" style="display:flex;align-items:center;justify-content:space-between;gap:10px"><span id="nequiVal">Llave Nequi: {{ nequi_key }}</span><button type="button" onclick="copyNequi()" style="width:auto;padding:8px 14px;font-size:13px;border-radius:10px">Copiar</button></div><script>function copyNequi(){const t="{{ nequi_key }}";if(navigator.clipboard){navigator.clipboard.writeText(t).catch(()=>{});}const el=document.createElement("textarea");el.value=t;document.body.appendChild(el);el.select();try{document.execCommand("copy");}catch(e){}el.remove();}</script>
-      <form method="post" action="/pro" enctype="multipart/form-data">
-        <label for="receipt"><strong>Comprobante de pago (imagen)</strong></label>
-        <input id="receipt" name="receipt" type="file" accept="image/*" required>
-        <button type="submit">Activar PRO por 30 días</button>
-      </form>
-    </div>
-  </div>
-  <nav class="nav">
-  <a href="/" class="{% if request.path == '/' %}active{% endif %}">+ Cotizar</a>
-  <a href="/orders" class="{% if request.path == '/orders' %}active{% endif %}">Órdenes</a>
-  <a href="/profile" class="{% if request.path == '/profile' %}active{% endif %}">Mi Negocio</a>
-  <a href="/pro" class="{% if request.path == '/pro' %}active{% endif %}">Pro</a>
-</nav>
-</body>
-</html>"""
-    return render_template_string(
-        html,
-        is_pro=is_pro,
-        pro_until=pro_until_str or "",
-        used_quotes=used_quotes,
-        limit=FREE_QUOTE_LIMIT,
-        remaining=remaining_free,
-        nequi_key=nequi_key,
-        msg=msg,
-        err=err,
-    )
+    alert = f'<div style="background:#fef2f2;color:#991b1b;padding:12px;border-radius:10px;margin:10px 0;font-weight:700">{err}</div>' if err else (f'<div style="background:#ecfdf5;color:#065f46;padding:12px;border-radius:10px;margin:10px 0;font-weight:700">{msg}</div>' if msg else '')
+    active = f'<div style="background:#eff6ff;color:#1e3a8a;padding:12px;border-radius:10px;margin:10px 0"><b>PRO activo 30 dias</b><br>Codigo: <code>{code_issued}</code><br>Vence: {expires_str}</div>' if code_issued else ''
+    return f"""<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Cotiza Pro</title>
+<style>body{{font-family:system-ui,sans-serif;background:#f3f4f6;margin:0;padding:16px 16px 90px}}.card{{max-width:520px;margin:0 auto;background:#fff;border-radius:16px;padding:20px}}.box{{display:flex;justify-content:space-between;align-items:center;background:#f9fafb;border:1px solid #d1d5db;border-radius:10px;padding:12px;margin:12px 0;font-weight:800;font-size:19px}}.btn{{width:100%;border:0;border-radius:10px;padding:14px;background:#2563eb;color:#fff;font-weight:700;font-size:16px;margin-top:10px}}.copy{{border:0;border-radius:8px;padding:9px 12px;background:#111827;color:#fff;font-weight:700}}.nav{{position:fixed;left:0;right:0;bottom:0;display:grid;grid-template-columns:repeat(4,1fr);background:#fff;border-top:1px solid #e5e7eb}}.nav a{{padding:12px 4px;text-align:center;text-decoration:none;color:#374151;font-weight:600}}.nav a.active{{color:#2563eb;border-top:3px solid #2563eb}}</style></head>
+<body><div class="card"><h2>Cotiza Pro</h2><p>Consigna Nequi a este numero al <b>{nequi_show}</b>.</p>
+<div class="box"><span>{nequi_show}</span><button type="button" class="copy" onclick="navigator.clipboard?.writeText('{nequi_raw}').catch(()=>{{}});this.textContent='Copiado'">Copiar</button></div>
+{alert}{active}
+<form method="POST" enctype="multipart/form-data"><input type="file" name="receipt" accept="image/*,application/pdf" required style="width:100%;margin-top:6px"><button class="btn" type="submit">Subir comprobante y activar 30 dias</button></form></div>
+<nav class="nav"><a href="/">+ Cotizar</a><a href="/orders">Ordenes</a><a href="/profile">Mi Negocio</a><a href="/pro" class="active">Pro</a></nav></body></html>"""
