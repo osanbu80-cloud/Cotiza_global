@@ -761,9 +761,7 @@ def pro_panel():
                     "INSERT INTO pro_activation_codes (user_id, receipt_hash, code, expires_at, created_at) VALUES (?,?,?,?,?)",
                     (uid, rhash, code_issued, expires_str, now.isoformat()),
                 )
-                conn.execute(
-                    "INSERT OR REPLACE INTO user_pro_plans (user_id, plan, expires_at, updated_at) VALUES (?,?,?,?)",
-                    (uid, "pro", expires_str, now.isoformat()),
+                conn.execute("INSERT OR REPLACE INTO user_pro_plans (user_id, pro_until, updated_at) VALUES (?,?,?)", (uid, expires_str, now.isoformat())),
                 )
                 conn.commit()
                 session["is_pro"] = True
